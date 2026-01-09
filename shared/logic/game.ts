@@ -1,6 +1,6 @@
 // shared/logic/game.ts
 
-import type { Move, RoundResultType } from "../types";
+import type { Move, RoundResultType } from "../types/messages";
 
 export function determineWinner(move1: Move, move2: Move): RoundResultType {
   if (move1 === move2) {

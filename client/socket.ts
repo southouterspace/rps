@@ -1,23 +1,23 @@
 // client/socket.ts
 
-import type { ClientMessage, ServerMessage } from '../shared/types';
+import type { ClientMessage, ServerMessage } from "../shared/types/messages";
 
 let ws: WebSocket | null = null;
 let messageHandler: ((message: ServerMessage) => void) | null = null;
 
 export function connect(): void {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}`;
 
   ws = new WebSocket(wsUrl);
 
   ws.onopen = () => {
-    console.log('WebSocket connected');
+    console.log("WebSocket connected");
     updateConnectionStatus(true);
   };
 
   ws.onclose = () => {
-    console.log('WebSocket disconnected');
+    console.log("WebSocket disconnected");
     updateConnectionStatus(false);
     setTimeout(() => connect(), 3000);
   };
@@ -29,7 +29,7 @@ export function connect(): void {
         messageHandler(message);
       }
     } catch (e) {
-      console.error('Failed to parse message:', e);
+      console.error("Failed to parse message:", e);
     }
   };
 }
@@ -45,9 +45,28 @@ export function onMessage(handler: (message: ServerMessage) => void): void {
 }
 
 function updateConnectionStatus(connected: boolean): void {
-  const statusEl = document.getElementById('connection-status');
+  const statusEl = document.getElementById("connection-status");
   if (statusEl) {
-    statusEl.textContent = connected ? 'Connected' : 'Disconnected';
-    statusEl.className = connected ? 'connected' : 'disconnected';
+    statusEl.classList.remove("connected", "disconnected");
+    statusEl.classList.add(connected ? "connected" : "disconnected");
+  }
+
+  const onlineBtn = document.getElementById("online-users-toggle");
+  const onlineCount = document.getElementById("online-count");
+  if (onlineBtn) {
+    if (connected) {
+      onlineBtn.classList.remove("bg-black", "text-terminal-gray");
+      onlineBtn.classList.add("bg-terminal-green-dark", "text-terminal-green");
+      onlineCount?.classList.remove("text-terminal-gray");
+      onlineCount?.classList.add("text-terminal-green");
+    } else {
+      onlineBtn.classList.remove(
+        "bg-terminal-green-dark",
+        "text-terminal-green"
+      );
+      onlineBtn.classList.add("bg-black", "text-terminal-gray");
+      onlineCount?.classList.remove("text-terminal-green");
+      onlineCount?.classList.add("text-terminal-gray");
+    }
   }
 }

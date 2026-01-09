@@ -1,41 +1,38 @@
 // server/index.ts
 
-import type { ServerWebSocket } from 'bun';
+import type { ServerWebSocket } from "bun";
+import {
+  determineWinner,
+  generatePlayerId,
+  generateRoomCode,
+  generateSessionId,
+  getRandomMove,
+} from "../shared/logic/game";
 import type {
   ClientMessage,
-  ServerMessage,
-  Move,
-  RoomSettings,
-  RoomState,
   OnlineUser,
   Player,
   PlayerRoundResult,
-  RoundResultType,
   PublicRoomInfo,
-} from '../shared/types';
+  RoomState,
+  ServerMessage,
+} from "../shared/types/messages";
 import {
-  determineWinner,
-  generateRoomCode,
-  generatePlayerId,
-  generateSessionId,
-  getRandomMove,
-} from '../shared/logic';
-import type { Client, Session, Room, WebSocketData } from './types';
-import { RECONNECT_GRACE_PERIOD } from './types';
-import {
-  rooms,
   clients,
-  sessions,
-  getClient,
-  getSession,
-  getRoom,
-  setClient,
-  setSession,
-  setRoom,
   deleteClient,
-  deleteSession,
   deleteRoom,
-} from './state';
+  deleteSession,
+  getClient,
+  getRoom,
+  getSession,
+  rooms,
+  sessions,
+  setClient,
+  setRoom,
+  setSession,
+} from "./state";
+import type { Client, Room, Session, WebSocketData } from "./types";
+import { RECONNECT_GRACE_PERIOD } from "./types";
 
 const PORT = process.env.PORT || 3001;
 
@@ -43,7 +40,10 @@ const PORT = process.env.PORT || 3001;
 const WS_OPEN = 1;
 
 // Helper function to send typed messages
-function send(ws: ServerWebSocket<WebSocketData>, message: ServerMessage): void {
+function send(
+  ws: ServerWebSocket<WebSocketData>,
+  message: ServerMessage
+): void {
   ws.send(JSON.stringify(message));
 }
 
@@ -54,110 +54,152 @@ function broadcastToRoom(
   excludeWs: ServerWebSocket<WebSocketData> | null = null
 ): void {
   const room = getRoom(roomCode);
-  if (!room) return;
+  if (!room) {
+    return;
+  }
 
   const allInRoom = [...room.players, ...room.watchers];
-  allInRoom.forEach((playerId) => {
+  for (const playerId of allInRoom) {
     const client = getClient(playerId);
     if (client && client.ws !== excludeWs && client.ws.readyState === WS_OPEN) {
       send(client.ws, message);
     }
-  });
+  }
+}
+
+// Check if a player has a pending invitation from any room
+function getPlayerPendingInvitation(playerId: string): string | undefined {
+  for (const room of rooms.values()) {
+    if (room.pendingInvitations.has(playerId)) {
+      return room.roomCode;
+    }
+  }
+  return undefined;
 }
 
 // Get list of online users
 function getOnlineUsers(): OnlineUser[] {
   const users: OnlineUser[] = [];
-  clients.forEach((client, id) => {
+  for (const [id, client] of clients.entries()) {
     if (client.name) {
-      // Check if this player has any pending invitations
-      let pendingInvitation: string | undefined;
-      rooms.forEach((room) => {
-        if (room.pendingInvitations.has(id)) {
-          pendingInvitation = room.roomCode;
-        }
-      });
+      const pendingInvitation = getPlayerPendingInvitation(id);
+
+      // Check if player is actively in a game (not just in a room/lobby)
+      const room = client.roomCode ? getRoom(client.roomCode) : null;
+      const inGame = room?.gameStarted ?? false;
 
       users.push({
         id,
         name: client.name,
-        inRoom: client.roomCode ? true : false,
+        inRoom: inGame,
         roomCode: client.roomCode || undefined,
         pendingInvitation,
       });
     }
-  });
+  }
   return users;
 }
 
 // Broadcast online users to all connected clients
 function broadcastOnlineUsers(): void {
   const users = getOnlineUsers();
-  const message: ServerMessage = { type: 'onlineUsers', users, count: users.length };
-  clients.forEach((client) => {
+  const message: ServerMessage = {
+    type: "onlineUsers",
+    users,
+    count: users.length,
+  };
+  for (const client of clients.values()) {
     if (client.ws.readyState === WS_OPEN) {
       send(client.ws, message);
     }
-  });
+  }
 }
 
 // Get list of public rooms for the lobby
 function getPublicRooms(): PublicRoomInfo[] {
   const publicRooms: PublicRoomInfo[] = [];
-  rooms.forEach((room) => {
+  for (const room of rooms.values()) {
     if (room.isPublic) {
       const hostClient = getClient(room.hostId);
       publicRooms.push({
         roomCode: room.roomCode,
-        hostName: hostClient?.name || 'Unknown',
+        hostName: hostClient?.name || "Unknown",
         settings: room.settings,
         playerCount: room.players.length,
         watcherCount: room.watchers.length,
+        hasPendingInvitations: room.pendingInvitations.size > 0,
       });
     }
-  });
+  }
   return publicRooms;
 }
 
 // Broadcast room list update to clients in the lobby (not in a room)
 function broadcastRoomListUpdate(): void {
   const publicRoomsList = getPublicRooms();
-  const message: ServerMessage = { type: 'roomListUpdated', rooms: publicRoomsList };
-  clients.forEach((client) => {
+  const message: ServerMessage = {
+    type: "roomListUpdated",
+    rooms: publicRoomsList,
+  };
+  for (const client of clients.values()) {
     // Only send to clients not in a room (they're in the lobby)
     if (!client.roomCode && client.ws.readyState === WS_OPEN) {
       send(client.ws, message);
     }
-  });
+  }
 }
 
 // Get the current state of a room for sending to clients
 function getRoomState(roomCode: string): RoomState | null {
   const room = getRoom(roomCode);
-  if (!room) return null;
+  if (!room) {
+    return null;
+  }
+
+  // Calculate timeouts remaining for each player
+  const timeoutsRemaining: Record<string, number> = {};
+  for (const playerId of room.players) {
+    timeoutsRemaining[playerId] = room.timeoutsUsed[playerId] ? 0 : 1;
+  }
+
+  // Calculate active timeout info if there is one
+  let activeTimeout: { playerId: string; secondsRemaining: number } | null =
+    null;
+  if (room.activeTimeout) {
+    const secondsRemaining = Math.max(
+      0,
+      Math.ceil((room.activeTimeout.endsAt - Date.now()) / 1000)
+    );
+    activeTimeout = {
+      playerId: room.activeTimeout.playerId,
+      secondsRemaining,
+    };
+  }
 
   return {
     roomCode: room.roomCode,
     hostId: room.hostId,
     players: room.players.map((id): Player => {
       const client = getClient(id);
-      return { id, name: client?.name || 'Unknown' };
+      return { id, name: client?.name || "Unknown" };
     }),
     watchers: room.watchers.map((id): Player => {
       const client = getClient(id);
-      return { id, name: client?.name || 'Unknown' };
+      return { id, name: client?.name || "Unknown" };
     }),
     settings: room.settings,
     currentRound: room.currentRound,
     gameStarted: room.gameStarted,
-    tournamentWinner: room.tournamentWinner,
+    matchWinner: room.matchWinner,
     scores: { ...room.scores },
     readyPlayers: Array.from(room.readyPlayers),
+    timeoutsRemaining,
+    activeTimeout,
   };
 }
 
-// Check if there's a tournament winner
-function checkTournamentWinner(room: Room): string | null {
+// Check if there's a match winner
+function checkMatchWinner(room: Room): string | null {
   const winsNeeded = room.settings.winsNeeded;
   for (const [playerId, wins] of Object.entries(room.scores)) {
     if (wins >= winsNeeded) {
@@ -170,7 +212,9 @@ function checkTournamentWinner(room: Room): string | null {
 // Start the shot clock for a round
 function startShotClock(roomCode: string): void {
   const room = getRoom(roomCode);
-  if (!room || room.settings.shotClock <= 0) return;
+  if (!room || room.settings.shotClock <= 0) {
+    return;
+  }
 
   if (room.shotClockTimer) {
     clearTimeout(room.shotClockTimer);
@@ -181,29 +225,59 @@ function startShotClock(roomCode: string): void {
   }, room.settings.shotClock * 1000);
 
   broadcastToRoom(roomCode, {
-    type: 'shotClockStarted',
+    type: "shotClockStarted",
     seconds: room.settings.shotClock,
   });
+}
+
+// Handle timeout end - resume normal play
+function handleTimeoutEnd(roomCode: string): void {
+  const room = getRoom(roomCode);
+  if (!room?.gameStarted) {
+    return;
+  }
+
+  // Clear the timeout
+  if (room.activeTimeout?.timer) {
+    clearTimeout(room.activeTimeout.timer);
+  }
+  room.activeTimeout = null;
+
+  const roomState = getRoomState(roomCode);
+  if (roomState) {
+    broadcastToRoom(roomCode, {
+      type: "timeoutEnded",
+      ...roomState,
+    });
+  }
+
+  // Resume the shot clock
+  startShotClock(roomCode);
 }
 
 // Handle shot clock expiry - assign random moves to players who haven't moved
 function handleShotClockExpiry(roomCode: string): void {
   const room = getRoom(roomCode);
-  if (!room || !room.gameStarted) return;
+  if (!room?.gameStarted) {
+    return;
+  }
 
   // Players who haven't moved get random move
-  room.players.forEach((playerId) => {
+  for (const playerId of room.players) {
     if (!room.currentMoves[playerId]) {
       room.currentMoves[playerId] = getRandomMove();
       broadcastToRoom(roomCode, {
-        type: 'error',
+        type: "error",
         message: `${getClient(playerId)?.name || playerId} ran out of time - random move selected`,
       });
     }
-  });
+  }
 
   // Check if round can be resolved
-  if (room.players.length === 2 && Object.keys(room.currentMoves).length === 2) {
+  if (
+    room.players.length === 2 &&
+    Object.keys(room.currentMoves).length === 2
+  ) {
     resolveRound(roomCode);
   }
 }
@@ -211,7 +285,9 @@ function handleShotClockExpiry(roomCode: string): void {
 // Resolve a round after both players have moved
 function resolveRound(roomCode: string): void {
   const room = getRoom(roomCode);
-  if (!room) return;
+  if (!room) {
+    return;
+  }
 
   if (room.shotClockTimer) {
     clearTimeout(room.shotClockTimer);
@@ -225,8 +301,11 @@ function resolveRound(roomCode: string): void {
   const result = determineWinner(move1, move2);
 
   let winnerId: string | null = null;
-  if (result === 'player1') winnerId = player1Id;
-  else if (result === 'player2') winnerId = player2Id;
+  if (result === "player1") {
+    winnerId = player1Id;
+  } else if (result === "player2") {
+    winnerId = player2Id;
+  }
 
   if (winnerId) {
     room.scores[winnerId] = (room.scores[winnerId] || 0) + 1;
@@ -240,21 +319,23 @@ function resolveRound(roomCode: string): void {
 
   const player1Result: PlayerRoundResult = {
     id: player1Id,
-    name: player1Client?.name || 'Unknown',
+    name: player1Client?.name || "Unknown",
     move: move1,
   };
 
   const player2Result: PlayerRoundResult = {
     id: player2Id,
-    name: player2Client?.name || 'Unknown',
+    name: player2Client?.name || "Unknown",
     move: move2,
   };
 
   const roomState = getRoomState(roomCode);
-  if (!roomState) return;
+  if (!roomState) {
+    return;
+  }
 
   const roundResult: ServerMessage = {
-    type: 'roundResult',
+    type: "roundResult",
     round: currentRoundNumber,
     player1: player1Result,
     player2: player2Result,
@@ -264,19 +345,19 @@ function resolveRound(roomCode: string): void {
 
   broadcastToRoom(roomCode, roundResult);
 
-  // Check for tournament winner
-  const tournamentWinner = checkTournamentWinner(room);
-  if (tournamentWinner) {
-    room.tournamentWinner = tournamentWinner;
+  // Check for match winner
+  const matchWinner = checkMatchWinner(room);
+  if (matchWinner) {
+    room.matchWinner = matchWinner;
     room.gameStarted = false;
     room.readyPlayers.clear();
 
     const finalRoomState = getRoomState(roomCode);
     if (finalRoomState) {
       broadcastToRoom(roomCode, {
-        type: 'tournamentEnd',
-        winner: tournamentWinner,
-        winnerName: getClient(tournamentWinner)?.name || 'Unknown',
+        type: "matchEnd",
+        winner: matchWinner,
+        winnerName: getClient(matchWinner)?.name || "Unknown",
         ...finalRoomState,
       });
     }
@@ -287,32 +368,22 @@ function resolveRound(roomCode: string): void {
   }
 }
 
-// Handle a player leaving a room
-function leaveRoom(playerId: string, roomCode: string): void {
-  const room = getRoom(roomCode);
-  if (!room) return;
-
-  const wasPublic = room.isPublic;
-
-  // Remove from ready players
-  room.readyPlayers.delete(playerId);
-
-  // If host is leaving, cancel all pending invitations
-  if (room.hostId === playerId) {
-    room.pendingInvitations.forEach((_, targetId) => {
-      const targetClient = getClient(targetId);
-      if (targetClient && targetClient.ws.readyState === WS_OPEN) {
-        send(targetClient.ws, {
-          type: 'invitationCancelled',
-          fromId: playerId,
-          fromName: getClient(playerId)?.name || 'Unknown',
-          roomCode: room.roomCode,
-        });
-      }
-    });
-    room.pendingInvitations.clear();
+function cancelHostInvitations(room: Room, playerId: string): void {
+  for (const targetId of room.pendingInvitations.keys()) {
+    const targetClient = getClient(targetId);
+    if (targetClient && targetClient.ws.readyState === WS_OPEN) {
+      send(targetClient.ws, {
+        type: "invitationCancelled",
+        fromId: playerId,
+        fromName: getClient(playerId)?.name || "Unknown",
+        roomCode: room.roomCode,
+      });
+    }
   }
+  room.pendingInvitations.clear();
+}
 
+function removePlayerFromRoom(room: Room, playerId: string): void {
   const playerIndex = room.players.indexOf(playerId);
   if (playerIndex !== -1) {
     room.players.splice(playerIndex, 1);
@@ -322,47 +393,992 @@ function leaveRoom(playerId: string, roomCode: string): void {
   if (watcherIndex !== -1) {
     room.watchers.splice(watcherIndex, 1);
   }
+}
 
-  // If host left, assign new host or close room
-  if (room.hostId === playerId) {
-    if (room.players.length > 0) {
-      room.hostId = room.players[0];
-    } else if (room.watchers.length > 0) {
-      room.hostId = room.watchers[0];
-    } else {
-      deleteRoom(roomCode);
-      // Update public room list since room was deleted
-      if (wasPublic) {
-        broadcastRoomListUpdate();
-      }
-      return;
-    }
+function assignNewHost(room: Room): boolean {
+  if (room.players.length > 0) {
+    room.hostId = room.players[0];
+    return true;
+  }
+  if (room.watchers.length > 0) {
+    room.hostId = room.watchers[0];
+    return true;
+  }
+  return false;
+}
+
+function resetRoomGameState(room: Room): void {
+  room.gameStarted = false;
+  room.matchWinner = null;
+  room.currentRound = 1;
+  room.currentMoves = {};
+  if (room.shotClockTimer) {
+    clearTimeout(room.shotClockTimer);
+    room.shotClockTimer = null;
+  }
+}
+
+function leaveRoom(playerId: string, roomCode: string): void {
+  const room = getRoom(roomCode);
+  if (!room) {
+    return;
   }
 
-  // Stop game if less than 2 players
-  if (room.players.length < 2 && room.gameStarted) {
-    room.gameStarted = false;
-    if (room.shotClockTimer) {
-      clearTimeout(room.shotClockTimer);
-      room.shotClockTimer = null;
+  const wasPublic = room.isPublic;
+  room.readyPlayers.delete(playerId);
+
+  if (room.hostId === playerId) {
+    cancelHostInvitations(room, playerId);
+  }
+
+  removePlayerFromRoom(room, playerId);
+
+  if (room.hostId === playerId && !assignNewHost(room)) {
+    deleteRoom(roomCode);
+    if (wasPublic) {
+      broadcastRoomListUpdate();
     }
+    return;
+  }
+
+  if (room.players.length < 2) {
+    resetRoomGameState(room);
   }
 
   const client = getClient(playerId);
   const roomState = getRoomState(roomCode);
   if (roomState) {
     broadcastToRoom(roomCode, {
-      type: 'playerLeft',
+      type: "playerLeft",
       playerId,
-      name: client?.name || 'Unknown',
+      name: client?.name || "Unknown",
       ...roomState,
     });
   }
 
-  // Update public room list since player/watcher count changed
   if (wasPublic) {
     broadcastRoomListUpdate();
   }
+}
+
+// ============ Message Handlers ============
+
+interface MessageContext {
+  ws: ServerWebSocket<WebSocketData>;
+  playerId: string;
+  client: Client;
+}
+
+function handleReconnectMessage(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "reconnect" }
+): void {
+  const { ws, playerId, client } = ctx;
+  const oldSession = getSession(message.sessionId);
+  if (!oldSession) {
+    send(ws, { type: "reconnectFailed", reason: "Session not found" });
+    return;
+  }
+
+  if (
+    oldSession.disconnectedAt &&
+    Date.now() - oldSession.disconnectedAt > RECONNECT_GRACE_PERIOD
+  ) {
+    deleteSession(message.sessionId);
+    send(ws, { type: "reconnectFailed", reason: "Session expired" });
+    return;
+  }
+
+  const existingClient = getClient(oldSession.playerId);
+  if (existingClient && existingClient.ws.readyState === WS_OPEN) {
+    console.log(`Closing existing connection for session ${message.sessionId}`);
+    send(existingClient.ws, {
+      type: "sessionTakenOver",
+      message: "Another tab has taken over this session",
+    });
+    existingClient.ws.close();
+    deleteClient(oldSession.playerId);
+  }
+
+  const oldPlayerId = oldSession.playerId;
+  client.name = oldSession.name;
+  client.roomCode = oldSession.roomCode;
+  oldSession.playerId = playerId;
+  oldSession.disconnectedAt = null;
+  deleteSession(client.sessionId);
+  client.sessionId = message.sessionId;
+
+  if (oldSession.roomCode) {
+    restorePlayerToRoom(ctx, oldSession, oldPlayerId, message.sessionId);
+  } else {
+    send(ws, {
+      type: "reconnected",
+      playerId,
+      sessionId: message.sessionId,
+      name: client.name || "",
+    });
+  }
+
+  broadcastOnlineUsers();
+  console.log(
+    `Player ${client.name} reconnected (${oldPlayerId} -> ${playerId})`
+  );
+}
+
+function restorePlayerToRoom(
+  ctx: MessageContext,
+  oldSession: Session,
+  oldPlayerId: string,
+  sessionId: string
+): void {
+  const { ws, playerId, client } = ctx;
+  const room = getRoom(oldSession.roomCode as string);
+
+  if (!room) {
+    client.roomCode = null;
+    oldSession.roomCode = null;
+    send(ws, {
+      type: "reconnected",
+      playerId,
+      sessionId,
+      name: client.name || "",
+      roomGone: true,
+    });
+    return;
+  }
+
+  transferPlayerInRoom(room, oldPlayerId, playerId);
+
+  const roomState = getRoomState(oldSession.roomCode as string);
+  send(ws, {
+    type: "reconnected",
+    playerId,
+    sessionId,
+    name: client.name || "",
+    ...roomState,
+    gameInProgress: room.gameStarted,
+  });
+
+  if (roomState) {
+    broadcastToRoom(
+      oldSession.roomCode as string,
+      {
+        type: "playerReconnected",
+        playerId,
+        name: client.name || "",
+        ...roomState,
+      },
+      ws
+    );
+  }
+}
+
+function transferPlayerInRoom(
+  room: Room,
+  oldPlayerId: string,
+  newPlayerId: string
+): void {
+  const playerIndex = room.players.indexOf(oldPlayerId);
+  if (playerIndex !== -1) {
+    room.players[playerIndex] = newPlayerId;
+    if (room.scores[oldPlayerId] !== undefined) {
+      room.scores[newPlayerId] = room.scores[oldPlayerId];
+      delete room.scores[oldPlayerId];
+    }
+    if (room.currentMoves[oldPlayerId] !== undefined) {
+      room.currentMoves[newPlayerId] = room.currentMoves[oldPlayerId];
+      delete room.currentMoves[oldPlayerId];
+    }
+  }
+
+  const watcherIndex = room.watchers.indexOf(oldPlayerId);
+  if (watcherIndex !== -1) {
+    room.watchers[watcherIndex] = newPlayerId;
+  }
+
+  if (room.hostId === oldPlayerId) {
+    room.hostId = newPlayerId;
+  }
+}
+
+function createNewRoom(
+  playerId: string,
+  isPublic: boolean,
+  settings: { winsNeeded: number; shotClock: number; bestOf: number }
+): Room {
+  return {
+    roomCode: generateRoomCode(),
+    hostId: playerId,
+    players: [playerId],
+    watchers: [],
+    settings,
+    scores: { [playerId]: 0 },
+    currentMoves: {},
+    currentRound: 1,
+    gameStarted: false,
+    matchWinner: null,
+    shotClockTimer: null,
+    isPublic,
+    readyPlayers: new Set<string>(),
+    pendingInvitations: new Map<string, number>(),
+    timeoutsUsed: {},
+    activeTimeout: null,
+  };
+}
+
+function handleCreateRoom(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "createRoom" }
+): void {
+  const { ws, playerId, client } = ctx;
+  const isPublic = message.isPublic ?? false;
+  const newRoom = createNewRoom(playerId, isPublic, {
+    winsNeeded: message.winsNeeded || 4,
+    shotClock: message.shotClock || 30,
+    bestOf: message.bestOf || 7,
+  });
+
+  setRoom(newRoom.roomCode, newRoom);
+  client.roomCode = newRoom.roomCode;
+
+  const session = getSession(client.sessionId);
+  if (session) {
+    session.roomCode = newRoom.roomCode;
+  }
+
+  const roomState = getRoomState(newRoom.roomCode);
+  if (roomState) {
+    send(ws, { type: "roomCreated", ...roomState });
+  }
+
+  broadcastOnlineUsers();
+  if (isPublic) {
+    broadcastRoomListUpdate();
+  }
+}
+
+function startNewGame(room: Room): void {
+  room.gameStarted = true;
+  room.currentRound = 1;
+  room.scores = {};
+  for (const p of room.players) {
+    room.scores[p] = 0;
+  }
+  room.currentMoves = {};
+  room.matchWinner = null;
+  room.readyPlayers.clear();
+  room.timeoutsUsed = {};
+  room.activeTimeout = null;
+}
+
+function handleJoinRoom(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "joinRoom" }
+): void {
+  const { ws, playerId, client } = ctx;
+  const room = getRoom(message.roomCode);
+  if (!room) {
+    send(ws, { type: "error", message: "Room not found" });
+    return;
+  }
+
+  const hasPlayerSlot = room.players.length < 2 && !room.gameStarted;
+  const joinAsPlayer = message.asPlayer === true && hasPlayerSlot;
+
+  if (joinAsPlayer) {
+    room.players.push(playerId);
+    room.scores[playerId] = 0;
+  } else {
+    room.watchers.push(playerId);
+  }
+
+  client.roomCode = message.roomCode;
+  const session = getSession(client.sessionId);
+  if (session) {
+    session.roomCode = message.roomCode;
+  }
+
+  let gameAutoStarted = false;
+  if (joinAsPlayer && room.players.length === 2) {
+    startNewGame(room);
+    gameAutoStarted = true;
+  }
+
+  const roomState = getRoomState(message.roomCode);
+  if (roomState) {
+    send(ws, { type: "joinedRoom", ...roomState });
+    broadcastToRoom(
+      message.roomCode,
+      {
+        type: "playerJoined",
+        playerId,
+        name: client.name || "",
+        asWatcher: !joinAsPlayer,
+        ...roomState,
+      },
+      ws
+    );
+
+    if (gameAutoStarted) {
+      broadcastToRoom(message.roomCode, { type: "gameStarted", ...roomState });
+      startShotClock(message.roomCode);
+    }
+  }
+
+  broadcastOnlineUsers();
+  if (room.isPublic) {
+    broadcastRoomListUpdate();
+  }
+}
+
+function handleMakeMove(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "makeMove" }
+): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room?.gameStarted) {
+    send(ws, { type: "error", message: "Game not in progress" });
+    return;
+  }
+  if (!room.players.includes(playerId)) {
+    send(ws, { type: "error", message: "You are not a player" });
+    return;
+  }
+  if (room.currentMoves[playerId]) {
+    send(ws, { type: "error", message: "Already made a move this round" });
+    return;
+  }
+
+  room.currentMoves[playerId] = message.move;
+  send(ws, { type: "moveReceived" });
+  broadcastToRoom(
+    client.roomCode,
+    { type: "playerMoved", playerId, name: client.name || "Unknown" },
+    ws
+  );
+
+  if (
+    room.players.length === 2 &&
+    Object.keys(room.currentMoves).length === 2
+  ) {
+    resolveRound(client.roomCode);
+  }
+}
+
+function handleForfeitGame(ctx: MessageContext): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room?.gameStarted) {
+    send(ws, { type: "error", message: "No active game to forfeit" });
+    return;
+  }
+  if (!room.players.includes(playerId)) {
+    send(ws, { type: "error", message: "You are not a player" });
+    return;
+  }
+
+  if (room.shotClockTimer) {
+    clearTimeout(room.shotClockTimer);
+    room.shotClockTimer = null;
+  }
+
+  const winnerId = room.players.find((p) => p !== playerId);
+  if (!winnerId) {
+    return;
+  }
+
+  const winnerClient = getClient(winnerId);
+  room.gameStarted = false;
+  room.matchWinner = winnerId;
+  room.readyPlayers.clear();
+
+  const roomState = getRoomState(client.roomCode);
+  if (roomState) {
+    broadcastToRoom(client.roomCode, {
+      type: "gameForfeit",
+      forfeiterId: playerId,
+      forfeiterName: client.name || "Unknown",
+      winnerId,
+      winnerName: winnerClient?.name || "Unknown",
+      ...roomState,
+    });
+  }
+}
+
+function handleCallTimeout(ctx: MessageContext): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room?.gameStarted) {
+    send(ws, { type: "error", message: "No active game" });
+    return;
+  }
+  if (!room.players.includes(playerId)) {
+    send(ws, { type: "error", message: "You are not a player" });
+    return;
+  }
+  if (room.settings.shotClock <= 0) {
+    send(ws, {
+      type: "error",
+      message: "Timeouts not available without shot clock",
+    });
+    return;
+  }
+  if (room.timeoutsUsed[playerId]) {
+    send(ws, { type: "error", message: "You have already used your timeout" });
+    return;
+  }
+  if (room.activeTimeout) {
+    send(ws, { type: "error", message: "A timeout is already active" });
+    return;
+  }
+
+  room.timeoutsUsed[playerId] = true;
+  const timeoutDuration = Math.max(room.settings.shotClock, 30);
+
+  if (room.shotClockTimer) {
+    clearTimeout(room.shotClockTimer);
+    room.shotClockTimer = null;
+  }
+
+  room.activeTimeout = {
+    playerId,
+    endsAt: Date.now() + timeoutDuration * 1000,
+    timer: setTimeout(() => {
+      handleTimeoutEnd(client.roomCode as string);
+    }, timeoutDuration * 1000),
+  };
+
+  const roomState = getRoomState(client.roomCode);
+  if (roomState) {
+    broadcastToRoom(client.roomCode, {
+      type: "timeoutStarted",
+      playerId,
+      playerName: client.name || "Unknown",
+      seconds: timeoutDuration,
+      ...roomState,
+    });
+  }
+}
+
+function handleLeaveRoom(ctx: MessageContext): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const roomCode = client.roomCode;
+  const room = getRoom(roomCode);
+  const wasPublic = room?.isPublic ?? false;
+
+  leaveRoom(playerId, roomCode);
+  client.roomCode = null;
+  const session = getSession(client.sessionId);
+  if (session) {
+    session.roomCode = null;
+  }
+  send(ws, { type: "leftRoom" });
+  broadcastOnlineUsers();
+  if (wasPublic) {
+    broadcastRoomListUpdate();
+  }
+}
+
+function handleReadyToPlay(ctx: MessageContext): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room) {
+    return;
+  }
+  if (!room.players.includes(playerId)) {
+    send(ws, { type: "error", message: "You are not a player" });
+    return;
+  }
+  if (room.gameStarted) {
+    send(ws, { type: "error", message: "Game already in progress" });
+    return;
+  }
+
+  room.readyPlayers.add(playerId);
+  const roomState = getRoomState(client.roomCode);
+  if (!roomState) {
+    return;
+  }
+
+  if (room.readyPlayers.size === 2 && room.players.length === 2) {
+    startNewGame(room);
+    const newRoomState = getRoomState(client.roomCode);
+    if (newRoomState) {
+      broadcastToRoom(client.roomCode, {
+        type: "allPlayersReady",
+        ...newRoomState,
+      });
+      broadcastToRoom(client.roomCode, {
+        type: "gameStarted",
+        ...newRoomState,
+      });
+    }
+    startShotClock(client.roomCode);
+  } else {
+    broadcastToRoom(client.roomCode, {
+      type: "playerReady",
+      playerId,
+      name: client.name || "Unknown",
+      readyPlayers: Array.from(room.readyPlayers),
+      ...roomState,
+    });
+  }
+}
+
+function handleInvitePlayer(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "invitePlayer" }
+): void {
+  const { ws, playerId, client } = ctx;
+  const targetClient = getClient(message.targetId);
+  if (!targetClient) {
+    send(ws, { type: "error", message: "Player not found" });
+    return;
+  }
+
+  const targetRoom = targetClient.roomCode
+    ? getRoom(targetClient.roomCode)
+    : null;
+  if (targetRoom?.gameStarted) {
+    send(ws, { type: "error", message: "Player is in an active game" });
+    return;
+  }
+
+  const existingInvitation = getPlayerPendingInvitation(message.targetId);
+  if (existingInvitation) {
+    send(ws, {
+      type: "error",
+      message: "Player already has a pending invitation",
+    });
+    return;
+  }
+
+  let room: Room;
+  if (client.roomCode) {
+    const existingRoom = getRoom(client.roomCode);
+    if (!existingRoom) {
+      send(ws, { type: "error", message: "Room not found" });
+      return;
+    }
+    if (existingRoom.hostId !== playerId) {
+      send(ws, { type: "error", message: "Only the host can invite players" });
+      return;
+    }
+    if (existingRoom.players.length >= 2) {
+      send(ws, {
+        type: "error",
+        message: "Room is full, no player slot available",
+      });
+      return;
+    }
+    room = existingRoom;
+  } else {
+    room = createNewRoom(playerId, true, {
+      winsNeeded: 4,
+      shotClock: 30,
+      bestOf: 7,
+    });
+    setRoom(room.roomCode, room);
+    client.roomCode = room.roomCode;
+
+    const session = getSession(client.sessionId);
+    if (session) {
+      session.roomCode = room.roomCode;
+    }
+
+    const roomState = getRoomState(room.roomCode);
+    if (roomState) {
+      send(ws, { type: "roomCreated", ...roomState });
+    }
+    broadcastRoomListUpdate();
+  }
+
+  if (room.pendingInvitations.has(message.targetId)) {
+    send(ws, {
+      type: "error",
+      message: "Already sent invitation to this player",
+    });
+    return;
+  }
+
+  room.pendingInvitations.set(message.targetId, Date.now());
+  send(ws, {
+    type: "invitationSent",
+    targetId: message.targetId,
+    targetName: targetClient.name || "Unknown",
+  });
+  send(targetClient.ws, {
+    type: "invitationReceived",
+    fromId: playerId,
+    fromName: client.name || "Unknown",
+    roomCode: room.roomCode,
+    settings: room.settings,
+  });
+  broadcastOnlineUsers();
+}
+
+function handleAcceptInvitation(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "acceptInvitation" }
+): void {
+  const { ws, playerId, client } = ctx;
+  const room = getRoom(message.roomCode);
+  if (!room) {
+    send(ws, { type: "error", message: "Room no longer exists" });
+    return;
+  }
+
+  if (!room.pendingInvitations.has(playerId)) {
+    send(ws, { type: "error", message: "No pending invitation found" });
+    return;
+  }
+
+  if (room.players.length >= 2) {
+    send(ws, { type: "error", message: "Room is now full" });
+    room.pendingInvitations.delete(playerId);
+    return;
+  }
+
+  room.pendingInvitations.delete(playerId);
+
+  const watcherIndex = room.watchers.indexOf(playerId);
+  if (watcherIndex !== -1) {
+    room.watchers.splice(watcherIndex, 1);
+  } else {
+    client.roomCode = message.roomCode;
+    const session = getSession(client.sessionId);
+    if (session) {
+      session.roomCode = message.roomCode;
+    }
+  }
+
+  room.players.push(playerId);
+  room.scores[playerId] = 0;
+
+  if (room.players.length === 2) {
+    startNewGame(room);
+  }
+
+  const roomState = getRoomState(message.roomCode);
+  if (roomState) {
+    send(ws, { type: "joinedRoom", ...roomState });
+    broadcastToRoom(
+      message.roomCode,
+      {
+        type: "invitationAccepted",
+        playerId,
+        playerName: client.name || "Unknown",
+        ...roomState,
+      },
+      ws
+    );
+
+    if (room.gameStarted) {
+      broadcastToRoom(message.roomCode, { type: "gameStarted", ...roomState });
+      startShotClock(message.roomCode);
+    }
+  }
+
+  broadcastOnlineUsers();
+  if (room.isPublic) {
+    broadcastRoomListUpdate();
+  }
+}
+
+function handlePromoteToPlayer(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "promoteToPlayer" }
+): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room || room.hostId !== playerId) {
+    send(ws, { type: "error", message: "Only host can promote players" });
+    return;
+  }
+  if (room.players.length >= 2) {
+    send(ws, { type: "error", message: "Room already has 2 players" });
+    return;
+  }
+  const watcherIndex = room.watchers.indexOf(message.targetId);
+  if (watcherIndex === -1) {
+    send(ws, { type: "error", message: "Player not found in watchers" });
+    return;
+  }
+  room.watchers.splice(watcherIndex, 1);
+  room.players.push(message.targetId);
+  room.scores[message.targetId] = 0;
+
+  const targetClient = getClient(message.targetId);
+  const roomState = getRoomState(client.roomCode);
+  if (roomState) {
+    broadcastToRoom(client.roomCode, {
+      type: "playerPromoted",
+      playerId: message.targetId,
+      name: targetClient?.name || "",
+      ...roomState,
+    });
+  }
+}
+
+function handleRequestToPlay(ctx: MessageContext): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room) {
+    return;
+  }
+  if (room.players.length >= 2) {
+    send(ws, { type: "error", message: "Room already has 2 players" });
+    return;
+  }
+  const watcherIndex = room.watchers.indexOf(playerId);
+  if (watcherIndex === -1) {
+    send(ws, { type: "error", message: "You are not a watcher" });
+    return;
+  }
+  room.watchers.splice(watcherIndex, 1);
+  room.players.push(playerId);
+  room.scores[playerId] = 0;
+
+  if (room.players.length === 2) {
+    startNewGame(room);
+    const roomState = getRoomState(client.roomCode);
+    if (roomState) {
+      broadcastToRoom(client.roomCode, {
+        type: "allPlayersReady",
+        ...roomState,
+      });
+      startShotClock(client.roomCode);
+    }
+  } else {
+    const roomState = getRoomState(client.roomCode);
+    if (roomState) {
+      broadcastToRoom(client.roomCode, {
+        type: "playerPromoted",
+        playerId,
+        name: client.name || "",
+        ...roomState,
+      });
+    }
+  }
+}
+
+function handleRestartMatch(ctx: MessageContext): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room || room.hostId !== playerId) {
+    send(ws, { type: "error", message: "Only host can restart" });
+    return;
+  }
+  room.gameStarted = false;
+  room.currentRound = 1;
+  room.scores = {};
+  for (const p of room.players) {
+    room.scores[p] = 0;
+  }
+  room.currentMoves = {};
+  room.matchWinner = null;
+  if (room.shotClockTimer) {
+    clearTimeout(room.shotClockTimer);
+    room.shotClockTimer = null;
+  }
+  room.timeoutsUsed = {};
+  if (room.activeTimeout?.timer) {
+    clearTimeout(room.activeTimeout.timer);
+  }
+  room.activeTimeout = null;
+
+  const roomState = getRoomState(client.roomCode);
+  if (roomState) {
+    broadcastToRoom(client.roomCode, { type: "matchReset", ...roomState });
+  }
+}
+
+function handleUpdateRoomSettings(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "updateRoomSettings" }
+): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room) {
+    return;
+  }
+  if (room.hostId !== playerId) {
+    send(ws, { type: "error", message: "Only host can change settings" });
+    return;
+  }
+  if (room.gameStarted) {
+    send(ws, { type: "error", message: "Cannot change settings during game" });
+    return;
+  }
+
+  const bestOf = Math.max(1, Math.min(21, message.bestOf));
+  const shotClock = Math.max(0, Math.min(120, message.shotClock));
+  const winsNeeded = Math.ceil(bestOf / 2);
+
+  room.settings = { bestOf, shotClock, winsNeeded };
+
+  const roomState = getRoomState(client.roomCode);
+  if (roomState) {
+    broadcastToRoom(client.roomCode, {
+      type: "roomSettingsUpdated",
+      ...roomState,
+      settings: room.settings,
+    });
+  }
+
+  if (room.isPublic) {
+    broadcastRoomListUpdate();
+  }
+}
+
+function handleInviteWatcher(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "inviteWatcher" }
+): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    send(ws, {
+      type: "error",
+      message: "You must be in a room to invite watchers",
+    });
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room || room.hostId !== playerId) {
+    send(ws, { type: "error", message: "Only host can invite watchers" });
+    return;
+  }
+  if (room.players.length >= 2) {
+    send(ws, { type: "error", message: "Room already has 2 players" });
+    return;
+  }
+  if (!room.watchers.includes(message.targetId)) {
+    send(ws, {
+      type: "error",
+      message: "Player is not a watcher in this room",
+    });
+    return;
+  }
+
+  const targetWatcher = getClient(message.targetId);
+  if (!targetWatcher) {
+    send(ws, { type: "error", message: "Watcher not found" });
+    return;
+  }
+
+  if (room.pendingInvitations.has(message.targetId)) {
+    send(ws, {
+      type: "error",
+      message: "Already sent invitation to this watcher",
+    });
+    return;
+  }
+
+  room.pendingInvitations.set(message.targetId, Date.now());
+  send(ws, {
+    type: "invitationSent",
+    targetId: message.targetId,
+    targetName: targetWatcher.name || "Unknown",
+  });
+  send(targetWatcher.ws, {
+    type: "invitationReceived",
+    fromId: playerId,
+    fromName: client.name || "Unknown",
+    roomCode: room.roomCode,
+    settings: room.settings,
+  });
+}
+
+function handleDeclineInvitation(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "declineInvitation" }
+): void {
+  const { playerId, client } = ctx;
+  const room = getRoom(message.roomCode);
+  if (!room) {
+    return;
+  }
+
+  room.pendingInvitations.delete(playerId);
+
+  const hostClient = getClient(room.hostId);
+  if (hostClient && hostClient.ws.readyState === WS_OPEN) {
+    send(hostClient.ws, {
+      type: "invitationDeclined",
+      targetId: playerId,
+      targetName: client.name || "Unknown",
+    });
+  }
+  broadcastOnlineUsers();
+}
+
+function handleCancelInvitation(
+  ctx: MessageContext,
+  message: ClientMessage & { type: "cancelInvitation" }
+): void {
+  const { ws, playerId, client } = ctx;
+  if (!client.roomCode) {
+    return;
+  }
+  const room = getRoom(client.roomCode);
+  if (!room) {
+    return;
+  }
+  if (room.hostId !== playerId) {
+    send(ws, {
+      type: "error",
+      message: "Only the host can cancel invitations",
+    });
+    return;
+  }
+  if (!room.pendingInvitations.has(message.targetId)) {
+    send(ws, {
+      type: "error",
+      message: "No pending invitation to this player",
+    });
+    return;
+  }
+
+  room.pendingInvitations.delete(message.targetId);
+
+  const targetClient = getClient(message.targetId);
+  if (targetClient && targetClient.ws.readyState === WS_OPEN) {
+    send(targetClient.ws, {
+      type: "invitationCancelled",
+      fromId: playerId,
+      fromName: client.name || "Unknown",
+      roomCode: room.roomCode,
+    });
+  }
+  broadcastOnlineUsers();
 }
 
 // Handle incoming WebSocket messages
@@ -372,735 +1388,140 @@ function handleMessage(
   message: ClientMessage
 ): void {
   const client = getClient(playerId);
-  if (!client) return;
+  if (!client) {
+    return;
+  }
+
+  const ctx: MessageContext = { ws, playerId, client };
 
   switch (message.type) {
-    case 'setName': {
+    case "setName":
       client.name = message.name;
-      send(ws, { type: 'nameSet', name: message.name });
+      send(ws, { type: "nameSet", name: message.name });
       broadcastOnlineUsers();
       break;
-    }
 
-    case 'getOnlineUsers': {
+    case "getOnlineUsers": {
       const users = getOnlineUsers();
-      send(ws, { type: 'onlineUsers', users, count: users.length });
+      send(ws, { type: "onlineUsers", users, count: users.length });
       break;
     }
 
-    case 'getPublicRooms': {
-      send(ws, { type: 'publicRooms', rooms: getPublicRooms() });
+    case "getPublicRooms":
+      send(ws, { type: "publicRooms", rooms: getPublicRooms() });
       break;
-    }
 
-    case 'getNewSession': {
-      // Send the current session ID (already created on connect)
-      send(ws, { type: 'newSession', sessionId: client.sessionId });
+    case "getNewSession":
+      send(ws, { type: "newSession", sessionId: client.sessionId });
       break;
-    }
 
-    case 'reconnect': {
-      const oldSession = getSession(message.sessionId);
-      if (!oldSession) {
-        send(ws, { type: 'reconnectFailed', reason: 'Session not found' });
-        break;
-      }
-
-      // Check if session expired
-      if (
-        oldSession.disconnectedAt &&
-        Date.now() - oldSession.disconnectedAt > RECONNECT_GRACE_PERIOD
-      ) {
-        deleteSession(message.sessionId);
-        send(ws, { type: 'reconnectFailed', reason: 'Session expired' });
-        break;
-      }
-
-      // Check if session is already actively connected (another tab)
-      // If so, close the old connection first
-      const existingClient = getClient(oldSession.playerId);
-      if (existingClient && existingClient.ws.readyState === WS_OPEN) {
-        console.log(`Closing existing connection for session ${message.sessionId}`);
-        send(existingClient.ws, {
-          type: 'sessionTakenOver',
-          message: 'Another tab has taken over this session',
-        });
-        existingClient.ws.close();
-        deleteClient(oldSession.playerId);
-      }
-
-      // Restore the session
-      const oldPlayerId = oldSession.playerId;
-
-      // Update client with old player's identity
-      client.name = oldSession.name;
-      client.roomCode = oldSession.roomCode;
-
-      // Update session with new playerId and clear disconnect time
-      oldSession.playerId = playerId;
-      oldSession.disconnectedAt = null;
-
-      // Delete the new session that was created on connect
-      deleteSession(client.sessionId);
-      client.sessionId = message.sessionId;
-
-      // If player was in a room, restore them
-      if (oldSession.roomCode) {
-        const room = getRoom(oldSession.roomCode);
-        if (room) {
-          // Replace old playerId with new one in room
-          const playerIndex = room.players.indexOf(oldPlayerId);
-          if (playerIndex !== -1) {
-            room.players[playerIndex] = playerId;
-            // Transfer score
-            if (room.scores[oldPlayerId] !== undefined) {
-              room.scores[playerId] = room.scores[oldPlayerId];
-              delete room.scores[oldPlayerId];
-            }
-            // Transfer current move if any
-            if (room.currentMoves[oldPlayerId] !== undefined) {
-              room.currentMoves[playerId] = room.currentMoves[oldPlayerId];
-              delete room.currentMoves[oldPlayerId];
-            }
-          }
-
-          const watcherIndex = room.watchers.indexOf(oldPlayerId);
-          if (watcherIndex !== -1) {
-            room.watchers[watcherIndex] = playerId;
-          }
-
-          // Update host if needed
-          if (room.hostId === oldPlayerId) {
-            room.hostId = playerId;
-          }
-
-          const roomState = getRoomState(oldSession.roomCode);
-
-          // Send reconnected message with full room state
-          send(ws, {
-            type: 'reconnected',
-            playerId,
-            sessionId: message.sessionId,
-            name: client.name || '',
-            ...roomState,
-            gameInProgress: room.gameStarted,
-          });
-
-          // Notify room that player reconnected
-          if (roomState) {
-            broadcastToRoom(
-              oldSession.roomCode,
-              {
-                type: 'playerReconnected',
-                playerId,
-                name: client.name || '',
-                ...roomState,
-              },
-              ws
-            );
-          }
-        } else {
-          // Room no longer exists
-          client.roomCode = null;
-          oldSession.roomCode = null;
-          send(ws, {
-            type: 'reconnected',
-            playerId,
-            sessionId: message.sessionId,
-            name: client.name || '',
-            roomGone: true,
-          });
-        }
-      } else {
-        // Not in a room, just restore identity
-        send(ws, {
-          type: 'reconnected',
-          playerId,
-          sessionId: message.sessionId,
-          name: client.name || '',
-        });
-      }
-
-      broadcastOnlineUsers();
-      console.log(`Player ${client.name} reconnected (${oldPlayerId} -> ${playerId})`);
+    case "reconnect":
+      handleReconnectMessage(ctx, message);
       break;
-    }
 
-    case 'createRoom': {
-      const roomCode = generateRoomCode();
-      const isPublic = message.isPublic ?? false;
-      const newRoom: Room = {
-        roomCode,
-        hostId: playerId,
-        players: [playerId],
-        watchers: [],
-        settings: {
-          winsNeeded: message.winsNeeded || 4,
-          shotClock: message.shotClock || 30,
-          bestOf: message.bestOf || 7,
-        },
-        scores: { [playerId]: 0 },
-        currentMoves: {},
-        currentRound: 1,
-        gameStarted: false,
-        tournamentWinner: null,
-        shotClockTimer: null,
-        isPublic,
-        readyPlayers: new Set<string>(),
-        pendingInvitations: new Map<string, number>(),
-      };
-      setRoom(roomCode, newRoom);
-      client.roomCode = roomCode;
-
-      // Update session with room info
-      const createSession = getSession(client.sessionId);
-      if (createSession) {
-        createSession.roomCode = roomCode;
-      }
-
-      const roomState = getRoomState(roomCode);
-      if (roomState) {
-        send(ws, { type: 'roomCreated', ...roomState });
-      }
-
-      // Notify lobby clients if this is a public room
-      if (isPublic) {
-        broadcastRoomListUpdate();
-      }
+    case "createRoom":
+      handleCreateRoom(ctx, message);
       break;
-    }
 
-    case 'joinRoom': {
-      const joinRoom = getRoom(message.roomCode);
-      if (!joinRoom) {
-        send(ws, { type: 'error', message: 'Room not found' });
-        return;
-      }
-
-      // For public rooms with available player slots, allow direct join as player
-      const canJoinAsPlayer = message.asPlayer &&
-        joinRoom.isPublic &&
-        joinRoom.players.length < 2 &&
-        !joinRoom.gameStarted;
-
-      if (canJoinAsPlayer) {
-        joinRoom.players.push(playerId);
-      } else {
-        joinRoom.watchers.push(playerId);
-      }
-
-      client.roomCode = message.roomCode;
-
-      // Update session with room info
-      const joinSession = getSession(client.sessionId);
-      if (joinSession) {
-        joinSession.roomCode = message.roomCode;
-      }
-
-      const roomState = getRoomState(message.roomCode);
-      if (roomState) {
-        send(ws, { type: 'joinedRoom', ...roomState });
-        broadcastToRoom(
-          message.roomCode,
-          {
-            type: 'playerJoined',
-            playerId,
-            name: client.name || '',
-            asWatcher: !canJoinAsPlayer,
-            ...roomState,
-          },
-          ws
-        );
-      }
-
-      // Update public room list since player/watcher count changed
-      if (joinRoom.isPublic) {
-        broadcastRoomListUpdate();
-      }
+    case "joinRoom":
+      handleJoinRoom(ctx, message);
       break;
-    }
 
-    case 'promoteToPlayer': {
-      if (!client.roomCode) return;
-      const promoteRoom = getRoom(client.roomCode);
-      if (!promoteRoom || promoteRoom.hostId !== playerId) {
-        send(ws, { type: 'error', message: 'Only host can promote players' });
-        return;
-      }
-      if (promoteRoom.players.length >= 2) {
-        send(ws, { type: 'error', message: 'Room already has 2 players' });
-        return;
-      }
-      const watcherIndex = promoteRoom.watchers.indexOf(message.targetId);
-      if (watcherIndex === -1) {
-        send(ws, { type: 'error', message: 'Player not found in watchers' });
-        return;
-      }
-      promoteRoom.watchers.splice(watcherIndex, 1);
-      promoteRoom.players.push(message.targetId);
-      promoteRoom.scores[message.targetId] = 0;
-
-      const targetClient = getClient(message.targetId);
-      const roomState = getRoomState(client.roomCode);
-      if (roomState) {
-        broadcastToRoom(client.roomCode, {
-          type: 'playerPromoted',
-          playerId: message.targetId,
-          name: targetClient?.name || '',
-          ...roomState,
-        });
-      }
+    case "promoteToPlayer":
+      handlePromoteToPlayer(ctx, message);
       break;
-    }
 
-    case 'startGame': {
-      if (!client.roomCode) return;
-      const startRoom = getRoom(client.roomCode);
-      if (!startRoom || startRoom.hostId !== playerId) {
-        send(ws, { type: 'error', message: 'Only host can start game' });
-        return;
-      }
-      if (startRoom.players.length !== 2) {
-        send(ws, { type: 'error', message: 'Need exactly 2 players to start' });
-        return;
-      }
-      startRoom.gameStarted = true;
-      startRoom.currentRound = 1;
-      startRoom.scores = {};
-      startRoom.players.forEach((p) => (startRoom.scores[p] = 0));
-      startRoom.currentMoves = {};
-      startRoom.tournamentWinner = null;
-
-      const roomState = getRoomState(client.roomCode);
-      if (roomState) {
-        broadcastToRoom(client.roomCode, { type: 'gameStarted', ...roomState });
-      }
-      startShotClock(client.roomCode);
+    case "requestToPlay":
+      handleRequestToPlay(ctx);
       break;
-    }
 
-    case 'makeMove': {
-      if (!client.roomCode) return;
-      const moveRoom = getRoom(client.roomCode);
-      if (!moveRoom || !moveRoom.gameStarted) {
-        send(ws, { type: 'error', message: 'Game not in progress' });
-        return;
-      }
-      if (!moveRoom.players.includes(playerId)) {
-        send(ws, { type: 'error', message: 'You are not a player' });
-        return;
-      }
-      if (moveRoom.currentMoves[playerId]) {
-        send(ws, { type: 'error', message: 'Already made a move this round' });
-        return;
-      }
-      moveRoom.currentMoves[playerId] = message.move;
-      send(ws, { type: 'moveReceived' });
-      broadcastToRoom(
-        client.roomCode,
-        {
-          type: 'playerMoved',
-          playerId,
-          name: client.name || 'Unknown',
-        },
-        ws
-      );
-
-      // Check if both players have moved
-      if (moveRoom.players.length === 2 && Object.keys(moveRoom.currentMoves).length === 2) {
-        resolveRound(client.roomCode);
-      }
+    case "makeMove":
+      handleMakeMove(ctx, message);
       break;
-    }
 
-    case 'forfeitGame': {
-      if (!client.roomCode) return;
-      const room = getRoom(client.roomCode);
-      if (!room || !room.gameStarted) {
-        send(ws, { type: 'error', message: 'No active game to forfeit' });
-        return;
-      }
-      if (!room.players.includes(playerId)) {
-        send(ws, { type: 'error', message: 'You are not a player' });
-        return;
-      }
-
-      // Stop shot clock
-      if (room.shotClockTimer) {
-        clearTimeout(room.shotClockTimer);
-        room.shotClockTimer = null;
-      }
-
-      // Determine winner (opponent)
-      const winnerId = room.players.find((p) => p !== playerId);
-      if (!winnerId) return;
-
-      const winnerClient = getClient(winnerId);
-
-      room.gameStarted = false;
-      room.tournamentWinner = winnerId;
-      room.readyPlayers.clear();
-
-      const roomState = getRoomState(client.roomCode);
-      if (roomState) {
-        broadcastToRoom(client.roomCode, {
-          type: 'gameForfeit',
-          forfeiterId: playerId,
-          forfeiterName: client.name || 'Unknown',
-          winnerId,
-          winnerName: winnerClient?.name || 'Unknown',
-          ...roomState,
-        });
-      }
+    case "forfeitGame":
+      handleForfeitGame(ctx);
       break;
-    }
 
-    case 'leaveRoom': {
-      if (client.roomCode) {
-        const roomCode = client.roomCode;
-        leaveRoom(playerId, roomCode);
-        client.roomCode = null;
-        // Update session so reconnect doesn't rejoin the room they left
-        const leaveSession = getSession(client.sessionId);
-        if (leaveSession) {
-          leaveSession.roomCode = null;
-        }
-        send(ws, { type: 'leftRoom' });
-      }
+    case "callTimeout":
+      handleCallTimeout(ctx);
       break;
-    }
 
-    case 'returnToLobby': {
-      if (!client.roomCode) return;
-      const roomState = getRoomState(client.roomCode);
-      if (roomState) {
-        send(ws, { type: 'returnedToLobby', ...roomState });
-      }
+    case "leaveRoom":
+      handleLeaveRoom(ctx);
       break;
-    }
 
-    case 'restartTournament': {
-      if (!client.roomCode) return;
-      const restartRoom = getRoom(client.roomCode);
-      if (!restartRoom || restartRoom.hostId !== playerId) {
-        send(ws, { type: 'error', message: 'Only host can restart' });
-        return;
-      }
-      restartRoom.gameStarted = false;
-      restartRoom.currentRound = 1;
-      restartRoom.scores = {};
-      restartRoom.players.forEach((p) => (restartRoom.scores[p] = 0));
-      restartRoom.currentMoves = {};
-      restartRoom.tournamentWinner = null;
-      if (restartRoom.shotClockTimer) {
-        clearTimeout(restartRoom.shotClockTimer);
-        restartRoom.shotClockTimer = null;
-      }
-
-      const roomState = getRoomState(client.roomCode);
-      if (roomState) {
-        broadcastToRoom(client.roomCode, { type: 'tournamentReset', ...roomState });
-      }
-      break;
-    }
-
-    case 'readyToPlay': {
-      if (!client.roomCode) return;
-      const room = getRoom(client.roomCode);
-      if (!room) return;
-      if (!room.players.includes(playerId)) {
-        send(ws, { type: 'error', message: 'You are not a player' });
-        return;
-      }
-      if (room.gameStarted) {
-        send(ws, { type: 'error', message: 'Game already in progress' });
-        return;
-      }
-
-      room.readyPlayers.add(playerId);
-
-      const roomState = getRoomState(client.roomCode);
-      if (!roomState) return;
-
-      // Check if all players ready (need exactly 2 players both ready)
-      if (room.readyPlayers.size === 2 && room.players.length === 2) {
-        // Start the game
-        room.gameStarted = true;
-        room.currentRound = 1;
-        room.scores = {};
-        room.players.forEach((p) => (room.scores[p] = 0));
-        room.currentMoves = {};
-        room.tournamentWinner = null;
-        room.readyPlayers.clear();
-
-        const newRoomState = getRoomState(client.roomCode);
-        if (newRoomState) {
-          broadcastToRoom(client.roomCode, { type: 'allPlayersReady', ...newRoomState });
-          broadcastToRoom(client.roomCode, { type: 'gameStarted', ...newRoomState });
-        }
-        startShotClock(client.roomCode);
-      } else {
-        // Notify everyone one player is ready
-        broadcastToRoom(client.roomCode, {
-          type: 'playerReady',
-          playerId,
-          name: client.name || 'Unknown',
-          readyPlayers: Array.from(room.readyPlayers),
-          ...roomState,
-        });
-      }
-      break;
-    }
-
-    case 'updateRoomSettings': {
-      if (!client.roomCode) return;
-      const room = getRoom(client.roomCode);
-      if (!room) return;
-
-      if (room.hostId !== playerId) {
-        send(ws, { type: 'error', message: 'Only host can change settings' });
-        return;
-      }
-
-      if (room.gameStarted) {
-        send(ws, { type: 'error', message: 'Cannot change settings during game' });
-        return;
-      }
-
-      // Validate and update settings
-      const bestOf = Math.max(1, Math.min(21, message.bestOf));
-      const shotClock = Math.max(0, Math.min(120, message.shotClock));
-      const winsNeeded = Math.ceil(bestOf / 2);
-
-      room.settings = { bestOf, shotClock, winsNeeded };
-
-      const roomState = getRoomState(client.roomCode);
-      if (roomState) {
-        broadcastToRoom(client.roomCode, {
-          type: 'roomSettingsUpdated',
-          ...roomState,
-          settings: room.settings,
-        });
-      }
-
-      // Update lobby list if public room
-      if (room.isPublic) {
-        broadcastRoomListUpdate();
-      }
-      break;
-    }
-
-    case 'invitePlayer': {
-      // Only host in a room can invite
+    case "returnToLobby": {
       if (!client.roomCode) {
-        send(ws, { type: 'error', message: 'You must be in a room to invite players' });
         return;
       }
-      const room = getRoom(client.roomCode);
-      if (!room) {
-        send(ws, { type: 'error', message: 'Room not found' });
-        return;
-      }
-      if (room.hostId !== playerId) {
-        send(ws, { type: 'error', message: 'Only the host can invite players' });
-        return;
-      }
-      if (room.players.length >= 2) {
-        send(ws, { type: 'error', message: 'Room is full, no player slot available' });
-        return;
-      }
-
-      const targetClient = getClient(message.targetId);
-      if (!targetClient) {
-        send(ws, { type: 'error', message: 'Player not found' });
-        return;
-      }
-      if (targetClient.roomCode) {
-        send(ws, { type: 'error', message: 'Player is already in a room' });
-        return;
-      }
-
-      // Check if already invited
-      if (room.pendingInvitations.has(message.targetId)) {
-        send(ws, { type: 'error', message: 'Already sent invitation to this player' });
-        return;
-      }
-
-      // Add to pending invitations
-      room.pendingInvitations.set(message.targetId, Date.now());
-
-      // Notify the host that invitation was sent
-      send(ws, {
-        type: 'invitationSent',
-        targetId: message.targetId,
-        targetName: targetClient.name || 'Unknown',
-      });
-
-      // Notify the target player about the invitation
-      send(targetClient.ws, {
-        type: 'invitationReceived',
-        fromId: playerId,
-        fromName: client.name || 'Unknown',
-        roomCode: room.roomCode,
-        settings: room.settings,
-      });
-
-      // Update online users list so others can see the pending invitation state
-      broadcastOnlineUsers();
-      break;
-    }
-
-    case 'acceptInvitation': {
-      const room = getRoom(message.roomCode);
-      if (!room) {
-        send(ws, { type: 'error', message: 'Room no longer exists' });
-        return;
-      }
-
-      // Verify invitation exists
-      if (!room.pendingInvitations.has(playerId)) {
-        send(ws, { type: 'error', message: 'No pending invitation found' });
-        return;
-      }
-
-      // Check if room still has a player slot
-      if (room.players.length >= 2) {
-        send(ws, { type: 'error', message: 'Room is now full' });
-        room.pendingInvitations.delete(playerId);
-        return;
-      }
-
-      // Remove the invitation
-      room.pendingInvitations.delete(playerId);
-
-      // Add player directly to players (not watchers)
-      room.players.push(playerId);
-      room.scores[playerId] = 0;
-      client.roomCode = message.roomCode;
-
-      // Update session with room info
-      const acceptSession = getSession(client.sessionId);
-      if (acceptSession) {
-        acceptSession.roomCode = message.roomCode;
-      }
-
-      // Auto-start game if we now have 2 players
-      if (room.players.length === 2) {
-        room.gameStarted = true;
-        room.currentRound = 1;
-        room.scores = {};
-        room.players.forEach((p) => (room.scores[p] = 0));
-        room.currentMoves = {};
-        room.tournamentWinner = null;
-      }
-
-      const roomState = getRoomState(message.roomCode);
+      const roomState = getRoomState(client.roomCode);
       if (roomState) {
-        // Notify the invitee that they joined
-        send(ws, { type: 'joinedRoom', ...roomState });
-
-        // Notify everyone in the room including the host
-        broadcastToRoom(
-          message.roomCode,
-          {
-            type: 'invitationAccepted',
-            playerId,
-            playerName: client.name || 'Unknown',
-            ...roomState,
-          },
-          ws
-        );
-
-        // If game auto-started, broadcast game started
-        if (room.gameStarted) {
-          broadcastToRoom(message.roomCode, { type: 'gameStarted', ...roomState });
-          startShotClock(message.roomCode);
-        }
-      }
-
-      // Update online users and room list
-      broadcastOnlineUsers();
-      if (room.isPublic) {
-        broadcastRoomListUpdate();
+        send(ws, { type: "returnedToLobby", ...roomState });
       }
       break;
     }
 
-    case 'declineInvitation': {
-      const room = getRoom(message.roomCode);
-      if (!room) {
-        // Room already gone, nothing to do
-        return;
-      }
-
-      // Remove the invitation
-      room.pendingInvitations.delete(playerId);
-
-      // Notify the host that the invitation was declined
-      const hostClient = getClient(room.hostId);
-      if (hostClient && hostClient.ws.readyState === WS_OPEN) {
-        send(hostClient.ws, {
-          type: 'invitationDeclined',
-          targetId: playerId,
-          targetName: client.name || 'Unknown',
-        });
-      }
-
-      // Update online users list
-      broadcastOnlineUsers();
+    case "restartMatch":
+      handleRestartMatch(ctx);
       break;
-    }
 
-    case 'cancelInvitation': {
-      if (!client.roomCode) return;
-      const room = getRoom(client.roomCode);
-      if (!room) return;
-      if (room.hostId !== playerId) {
-        send(ws, { type: 'error', message: 'Only the host can cancel invitations' });
-        return;
-      }
-
-      // Check if invitation exists
-      if (!room.pendingInvitations.has(message.targetId)) {
-        send(ws, { type: 'error', message: 'No pending invitation to this player' });
-        return;
-      }
-
-      // Remove the invitation
-      room.pendingInvitations.delete(message.targetId);
-
-      // Notify the target player that invitation was cancelled
-      const targetClient = getClient(message.targetId);
-      if (targetClient && targetClient.ws.readyState === WS_OPEN) {
-        send(targetClient.ws, {
-          type: 'invitationCancelled',
-          fromId: playerId,
-          fromName: client.name || 'Unknown',
-          roomCode: room.roomCode,
-        });
-      }
-
-      // Update online users list
-      broadcastOnlineUsers();
+    case "readyToPlay":
+      handleReadyToPlay(ctx);
       break;
-    }
+
+    case "updateRoomSettings":
+      handleUpdateRoomSettings(ctx, message);
+      break;
+
+    case "invitePlayer":
+      handleInvitePlayer(ctx, message);
+      break;
+
+    case "inviteWatcher":
+      handleInviteWatcher(ctx, message);
+      break;
+
+    case "acceptInvitation":
+      handleAcceptInvitation(ctx, message);
+      break;
+
+    case "declineInvitation":
+      handleDeclineInvitation(ctx, message);
+      break;
+
+    case "cancelInvitation":
+      handleCancelInvitation(ctx, message);
+      break;
+
+    default:
+      break;
   }
 }
 
 // Cleanup stale sessions periodically
 setInterval(() => {
   const now = Date.now();
+  let needsBroadcast = false;
   for (const [sessionId, session] of sessions.entries()) {
-    if (session.disconnectedAt && now - session.disconnectedAt > RECONNECT_GRACE_PERIOD) {
+    if (
+      session.disconnectedAt &&
+      now - session.disconnectedAt > RECONNECT_GRACE_PERIOD
+    ) {
       // Session expired, remove player from room if still there
       if (session.roomCode) {
         leaveRoom(session.playerId, session.roomCode);
+        needsBroadcast = true;
       }
       deleteSession(sessionId);
       console.log(`Session ${sessionId} expired and cleaned up`);
     }
   }
-}, 30000); // Check every 30 seconds
+  // Broadcast online users if any sessions were cleaned up
+  if (needsBroadcast) {
+    broadcastOnlineUsers();
+  }
+}, 30_000); // Check every 30 seconds
 
 // Start the Bun server
 const server = Bun.serve<WebSocketData>({
@@ -1113,7 +1534,7 @@ const server = Bun.serve<WebSocketData>({
 
     // Serve static files from public/
     const url = new URL(req.url);
-    const filePath = url.pathname === '/' ? '/index.html' : url.pathname;
+    const filePath = url.pathname === "/" ? "/index.html" : url.pathname;
     const file = Bun.file(`public${filePath}`);
     return new Response(file);
   },
@@ -1138,17 +1559,17 @@ const server = Bun.serve<WebSocketData>({
       };
       setSession(sessionId, session);
 
-      send(ws, { type: 'connected', playerId, sessionId });
+      send(ws, { type: "connected", playerId, sessionId });
     },
 
     message(ws, message) {
       const playerId = ws.data.playerId;
       try {
         const msg = JSON.parse(message.toString()) as ClientMessage;
-        console.log('Received message:', msg.type, 'from', playerId);
+        console.log("Received message:", msg.type, "from", playerId);
         handleMessage(ws, playerId, msg);
       } catch (e) {
-        console.error('Invalid message:', e);
+        console.error("Invalid message:", e);
       }
     },
 
@@ -1170,10 +1591,10 @@ const server = Bun.serve<WebSocketData>({
         // Notify room that player disconnected (but may reconnect)
         if (client.roomCode) {
           broadcastToRoom(client.roomCode, {
-            type: 'playerDisconnected',
+            type: "playerDisconnected",
             playerId,
-            name: client.name || '',
-            message: `${client.name || 'A player'} disconnected. Waiting for reconnect...`,
+            name: client.name || "",
+            message: `${client.name || "A player"} disconnected. Waiting for reconnect...`,
           });
         }
       }

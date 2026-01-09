@@ -3,14 +3,20 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "bun --watch server/index.ts",
+    "dev": "bun run build && bun run dev:server & bun run dev:client",
+    "dev:server": "bun --watch server/index.ts",
+    "dev:client": "bun build client/index.ts --outdir public/dist --watch",
     "start": "bun server/index.ts",
     "build": "bun build client/index.ts --outdir public/dist",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepare": "lefthook install"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.3.11",
     "bun-types": "latest",
-    "typescript": "^5.0.0"
+    "lefthook": "^2.0.13",
+    "typescript": "^5.0.0",
+    "ultracite": "^7.0.10"
   },
   "dependencies": {
     "zustand": "^4.5.0"

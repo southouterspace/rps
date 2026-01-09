@@ -1,6 +1,6 @@
 // shared/types/game.ts
 
-import type { Move, RoomSettings, Player } from './messages';
+import type { Move } from "./messages";
 
 export interface GameState {
   // Connection
@@ -31,19 +31,19 @@ export interface GameState {
 }
 
 export type ScreenName =
-  | 'reconnecting'
-  | 'name'
-  | 'menu'
-  | 'lobbyList'
-  | 'create'
-  | 'join'
-  | 'soloSetup'
-  | 'lobby'
-  | 'game'
-  | 'solo'
-  | 'tournamentEnd'
-  | 'soloEnd'
-  | 'records';
+  | "reconnecting"
+  | "name"
+  | "menu"
+  | "lobbyList"
+  | "create"
+  | "join"
+  | "soloSetup"
+  | "lobby"
+  | "game"
+  | "solo"
+  | "matchEnd"
+  | "soloEnd"
+  | "records";
 
 export interface SoloGameState {
   round: number;
@@ -62,7 +62,7 @@ export const INITIAL_GAME_STATE: GameState = {
   roomCode: null,
   isHost: false,
   isPlayer: false,
-  currentScreen: 'name',
+  currentScreen: "name",
   currentRound: 1,
   scores: {},
   myMove: null,

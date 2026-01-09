@@ -1,8 +1,8 @@
 // client/store/gameStore.ts
 
-import { createStore } from 'zustand/vanilla';
-import { INITIAL_GAME_STATE } from '../../shared/types';
-import type { GameState, ScreenName } from '../../shared/types';
+import { createStore } from "zustand/vanilla";
+import type { GameState, ScreenName } from "../../shared/types/game";
+import { INITIAL_GAME_STATE } from "../../shared/types/game";
 
 interface GameActions {
   setConnected: (playerId: string, sessionId: string) => void;
@@ -19,27 +19,30 @@ export type GameStore = GameState & GameActions;
 export const gameStore = createStore<GameStore>((set) => ({
   ...INITIAL_GAME_STATE,
 
-  setConnected: (playerId, sessionId) => set({
-    playerId,
-    sessionId,
-    isConnected: true
-  }),
+  setConnected: (playerId, sessionId) =>
+    set({
+      playerId,
+      sessionId,
+      isConnected: true,
+    }),
 
   setDisconnected: () => set({ isConnected: false }),
 
   setPlayerName: (playerName) => set({ playerName }),
 
-  setRoom: (roomCode, isHost, isPlayer) => set({
-    roomCode,
-    isHost,
-    isPlayer
-  }),
+  setRoom: (roomCode, isHost, isPlayer) =>
+    set({
+      roomCode,
+      isHost,
+      isPlayer,
+    }),
 
-  leaveRoom: () => set({
-    roomCode: null,
-    isHost: false,
-    isPlayer: false,
-  }),
+  leaveRoom: () =>
+    set({
+      roomCode: null,
+      isHost: false,
+      isPlayer: false,
+    }),
 
   setScreen: (currentScreen) => set({ currentScreen }),
 

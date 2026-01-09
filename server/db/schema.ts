@@ -1,12 +1,12 @@
 // server/db/schema.ts
 
-import { Database } from 'bun:sqlite';
+import { Database } from "bun:sqlite";
 
-export function initializeDatabase(dbPath: string = 'rps.db'): Database {
+export function initializeDatabase(dbPath = "rps.db"): Database {
   const db = new Database(dbPath);
 
   // Enable WAL mode for better performance
-  db.run('PRAGMA journal_mode = WAL');
+  db.run("PRAGMA journal_mode = WAL");
 
   // Create tables
   db.run(`

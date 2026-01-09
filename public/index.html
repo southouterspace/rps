@@ -1,322 +1,1142 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Rock Paper Scissors - Multiplayer</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <div id="app">
-    <header>
-      <h1>ROCK PAPER SCISSORS</h1>
-      <div class="header-status">
-        <div id="connection-status">Connecting...</div>
-        <div id="online-users-toggle" class="online-toggle">
-          <span id="online-count">0</span> online
-        </div>
-      </div>
-    </header>
-
-    <!-- Online Users Panel -->
-    <div id="online-users-panel" class="online-panel hidden">
-      <div class="online-panel-header">
-        <span>Online Players</span>
-        <button id="btn-close-online" class="close-btn">&times;</button>
-      </div>
-      <ul id="online-users-list"></ul>
-    </div>
-
-    <!-- Invitation Modal -->
-    <div id="invitation-modal" class="modal hidden">
-      <div class="modal-content">
-        <h3>Game Invitation</h3>
-        <p class="invitation-message">
-          <span id="invitation-from-name"></span> wants to play!
-        </p>
-        <p class="invitation-details" id="invitation-settings"></p>
-        <div class="modal-buttons">
-          <button id="btn-accept-invitation" class="accept-btn">Accept</button>
-          <button id="btn-decline-invitation" class="decline-btn secondary">Decline</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Reconnecting Screen -->
-    <div id="screen-reconnecting" class="screen">
-      <h2>Reconnecting...</h2>
-      <div class="reconnect-status">
-        <div class="spinner"></div>
-        <p id="reconnect-message">Restoring your session...</p>
-      </div>
-    </div>
-
-    <!-- Name Entry Screen -->
-    <div id="screen-name" class="screen active">
-      <h2>Enter Your Name</h2>
-      <input type="text" id="player-name" placeholder="Your name..." maxlength="20">
-      <button id="btn-set-name">Continue</button>
-    </div>
-
-    <!-- Main Menu Screen -->
-    <div id="screen-menu" class="screen">
-      <h2>Main Menu</h2>
-      <p class="welcome-line">Welcome, <span id="display-name"></span>! <button id="btn-edit-name" class="inline-btn">Edit</button></p>
-      <div class="menu-options">
-        <button id="btn-multiplayer">Multiplayer</button>
-        <button id="btn-solo-game">Solo vs Computer</button>
-        <button id="btn-view-records">View Records</button>
-      </div>
-    </div>
-
-    <!-- Lobby List Screen -->
-    <div id="screen-lobby-list" class="screen">
-      <h2>Game Lobby</h2>
-      <div class="lobby-actions">
-        <button id="btn-create-room">Create Room</button>
-        <button id="btn-join-private" class="secondary">Join Private Room</button>
-      </div>
-      <div class="lobby-rooms">
-        <h3>Public Rooms</h3>
-        <div id="public-rooms-list"></div>
-        <div id="no-rooms-message" class="hidden">No public rooms available. Create one!</div>
-      </div>
-      <button id="btn-back-lobby" class="secondary">Back to Menu</button>
-    </div>
-
-    <!-- Create Room Screen -->
-    <div id="screen-create" class="screen">
-      <h2>Create Game Room</h2>
-      <div class="form-group">
-        <label>Tournament Type:</label>
-        <select id="best-of">
-          <option value="7">Best of 7 (First to 4)</option>
-          <option value="21">Best of 21 (First to 11)</option>
-          <option value="3">Best of 3 (First to 2)</option>
-          <option value="5">Best of 5 (First to 3)</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label>Shot Clock (seconds, 0=disabled):</label>
-        <input type="number" id="shot-clock" value="30" min="0" max="120">
-      </div>
-      <div class="form-group">
-        <label>Room Visibility:</label>
-        <select id="room-visibility">
-          <option value="public">Public (visible in lobby)</option>
-          <option value="private">Private (join by code only)</option>
-        </select>
-      </div>
-      <button id="btn-confirm-create">Create Room</button>
-      <button id="btn-back-create" class="secondary">Back</button>
-    </div>
-
-    <!-- Join Room Screen -->
-    <div id="screen-join" class="screen">
-      <h2>Join Game Room</h2>
-      <div class="form-group">
-        <label>Room Code:</label>
-        <input type="text" id="room-code-input" placeholder="ABCD12" maxlength="6">
-      </div>
-      <button id="btn-confirm-join">Join Room</button>
-      <button id="btn-back-join" class="secondary">Back</button>
-    </div>
-
-    <!-- Solo Game Setup Screen -->
-    <div id="screen-solo-setup" class="screen">
-      <h2>Solo Game Setup</h2>
-      <div class="form-group">
-        <label>Tournament Type:</label>
-        <select id="solo-best-of">
-          <option value="7">Best of 7 (First to 4)</option>
-          <option value="21">Best of 21 (First to 11)</option>
-          <option value="3">Best of 3 (First to 2)</option>
-          <option value="5">Best of 5 (First to 3)</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label>Shot Clock (seconds, 0=disabled):</label>
-        <input type="number" id="solo-shot-clock" value="30" min="0" max="120">
-      </div>
-      <button id="btn-start-solo">Start Game</button>
-      <button id="btn-back-solo" class="secondary">Back</button>
-    </div>
-
-    <!-- Room Lobby Screen -->
-    <div id="screen-lobby" class="screen">
-      <h2>Room: <span id="room-code-display"></span></h2>
-      <div class="room-info">
-        <div id="room-settings"></div>
-        <div id="room-settings-edit" class="hidden">
-          <div class="form-group">
-            <label>Tournament Type:</label>
-            <select id="lobby-best-of">
-              <option value="3">Best of 3</option>
-              <option value="5">Best of 5</option>
-              <option value="7" selected>Best of 7</option>
-              <option value="21">Best of 21</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Shot Clock:</label>
-            <input type="number" id="lobby-shot-clock" value="30" min="0" max="120">
-            <span class="form-hint">seconds (0 = disabled)</span>
+  <head>
+    <meta charset="UTF-8">
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    >
+    <title>Rock Paper Scissors - Multiplayer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap"
+      rel="stylesheet"
+    >
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+    "use strict";
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            terminal: {
+              bg: "#0a0a0a",
+              card: "#1a1a1a",
+              green: "#00ff00",
+              "green-dim": "#00cc00",
+              "green-dark": "#003300",
+              "green-darker": "#004400",
+              "green-hover": "#005500",
+              "green-selected": "#006600",
+              cyan: "#00ffff",
+              yellow: "#ffff00",
+              red: "#ff0000",
+              "red-light": "#ff6666",
+              "red-muted": "#ff9999",
+              "red-dark": "#990000",
+              "red-bg": "#330000",
+              "red-bg-hover": "#440000",
+              gray: "#888888",
+              "gray-dim": "#666666",
+              border: "#333333",
+              hover: "#2a2a2a",
+            },
+          },
+          fontFamily: {
+            mono: ["JetBrains Mono", "monospace"],
+          },
+        },
+      },
+    };
+    </script>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body
+    class="font-mono bg-terminal-bg text-terminal-green min-h-dvh flex flex-col uppercase"
+  >
+    <div id="app" class="w-full flex-1 flex flex-col overflow-hidden gap-4">
+      <header class="flex justify-between items-center shrink-0">
+        <a
+          href="/"
+          class="text-base tracking-widest m-0 no-underline text-terminal-green hover:text-terminal-cyan"
+          >RCK PPR SCSSRS</a
+        >
+        <div class="header-status flex justify-center items-center gap-2">
+          <div
+            id="connection-status"
+            class="status-dot w-2.5 h-2.5 rounded-full bg-terminal-gray"
+          ></div>
+          <div
+            id="online-users-toggle"
+            class="text-xs cursor-pointer px-2.5 py-1 transition-all bg-black text-terminal-gray"
+          >
+            <span id="online-count" class="font-bold text-terminal-gray"
+              >0</span
+            >
+            online
           </div>
         </div>
-        <div class="players-section">
-          <h3>Players:</h3>
-          <ul id="players-list"></ul>
-        </div>
-        <div class="watchers-section">
-          <h3>Watchers:</h3>
-          <ul id="watchers-list"></ul>
-        </div>
-      </div>
-      <div id="host-controls" class="hidden">
-        <button id="btn-start-game" disabled>Start Game</button>
-      </div>
-      <div id="watcher-message" class="hidden">
-        <p>Waiting for host to allow you to play...</p>
-      </div>
-      <div id="ready-status" class="ready-status hidden"></div>
-      <button id="btn-lobby-play-again" class="hidden">Play Again</button>
-      <button id="btn-leave-room" class="secondary">Leave Room</button>
-    </div>
+      </header>
 
-    <!-- Game Screen (Multiplayer) -->
-    <div id="screen-game" class="screen">
-      <h2>Round <span id="round-number">1</span></h2>
-      <div id="shot-clock-display" class="hidden">
-        Time: <span id="shot-clock-time">30</span>s
-      </div>
-      <div class="scoreboard">
-        <div class="score-player">
-          <span id="p1-name">Player 1</span>: <span id="p1-score">0</span>
+      <!-- Online Users Panel -->
+      <div
+        id="online-users-panel"
+        class="online-panel hidden fixed top-14 right-5 w-56 max-h-72 bg-terminal-bg border border-terminal-green z-50 overflow-hidden"
+      >
+        <div
+          class="flex justify-between items-center px-3 py-2.5 bg-terminal-green-dark border-b border-terminal-green text-xs uppercase tracking-wide"
+        >
+          <span>Online Players</span>
+          <button
+            id="btn-close-online"
+            class="close-btn w-auto p-0 m-0 bg-transparent border-none text-terminal-gray text-lg cursor-pointer leading-none hover:text-terminal-red hover:bg-transparent"
+          >
+            &times;
+          </button>
         </div>
-        <div class="score-vs">vs</div>
-        <div class="score-player">
-          <span id="p2-name">Player 2</span>: <span id="p2-score">0</span>
+        <ul
+          id="online-users-list"
+          class="max-h-48 overflow-y-auto py-2 list-none pl-5"
+        ></ul>
+        <div class="px-3 py-2 border-t border-terminal-green">
+          <button
+            onclick="localStorage.clear(); location.reload();"
+            class="w-full py-2 bg-terminal-card border border-terminal-gray-dim text-terminal-gray font-mono text-xs cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover hover:border-terminal-red-light hover:text-terminal-red-light"
+          >
+            Clear Cache
+          </button>
         </div>
       </div>
-      <div id="wins-needed">First to <span id="wins-target">4</span> wins</div>
-      <div id="game-status"></div>
-      <div id="move-buttons" class="move-buttons">
-        <button class="move-btn" data-move="rock">ROCK</button>
-        <button class="move-btn" data-move="paper">PAPER</button>
-        <button class="move-btn" data-move="scissors">SCISSORS</button>
-      </div>
-      <div id="waiting-opponent" class="hidden">Waiting for opponent...</div>
-      <div id="round-result" class="hidden"></div>
-      <div class="move-stats">
-        <h3>Move Wins</h3>
-        <div class="move-stats-grid">
-          <div class="move-stat">
-            <span class="move-name">Rock</span>
-            <span class="move-wins" id="mp-rock-wins">0</span>
+
+      <!-- Invitation Modal -->
+      <div
+        id="invitation-modal"
+        class="modal hidden fixed inset-0 bg-black/80 flex justify-center items-center z-[1000] p-4"
+      >
+        <div
+          class="bg-terminal-bg border border-terminal-green p-4 max-w-md w-full h-full max-h-[calc(100vh-2rem)] flex flex-col justify-between"
+        >
+          <div>
+            <h2 class="text-left text-base">Game Invitation</h2>
+            <div class="mt-4">
+              <p class="text-base">
+                <span
+                  id="invitation-from-name"
+                  class="text-terminal-cyan font-bold"
+                ></span>
+                wants to play!
+              </p>
+              <p
+                class="text-terminal-gray text-xs mt-2"
+                id="invitation-settings"
+              ></p>
+            </div>
           </div>
-          <div class="move-stat">
-            <span class="move-name">Paper</span>
-            <span class="move-wins" id="mp-paper-wins">0</span>
-          </div>
-          <div class="move-stat">
-            <span class="move-name">Scissors</span>
-            <span class="move-wins" id="mp-scissors-wins">0</span>
+          <div class="flex gap-4">
+            <button
+              id="btn-accept-invitation"
+              class="flex-1 py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Accept
+            </button>
+            <button
+              id="btn-decline-invitation"
+              class="flex-1 py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Decline
+            </button>
           </div>
         </div>
       </div>
-      <button id="btn-forfeit" class="secondary forfeit-btn">Forfeit Game</button>
-    </div>
 
-    <!-- Solo Game Screen -->
-    <div id="screen-solo" class="screen">
-      <h2>Solo Game - Round <span id="solo-round">1</span></h2>
-      <div id="solo-shot-clock-display" class="hidden">
-        Time: <span id="solo-shot-clock-time">30</span>s
-      </div>
-      <div class="scoreboard">
-        <div class="score-player">
-          You: <span id="solo-player-score">0</span>
-        </div>
-        <div class="score-vs">vs</div>
-        <div class="score-player">
-          Computer: <span id="solo-computer-score">0</span>
-        </div>
-      </div>
-      <div id="solo-wins-needed">First to <span id="solo-wins-target">4</span> wins</div>
-      <div id="solo-status"></div>
-      <div id="solo-move-buttons" class="move-buttons">
-        <button class="solo-move-btn" data-move="rock">ROCK</button>
-        <button class="solo-move-btn" data-move="paper">PAPER</button>
-        <button class="solo-move-btn" data-move="scissors">SCISSORS</button>
-      </div>
-      <div id="solo-result" class="hidden"></div>
-      <div class="move-stats">
-        <h3>Move Wins</h3>
-        <div class="move-stats-grid">
-          <div class="move-stat">
-            <span class="move-name">Rock</span>
-            <span class="move-wins" id="solo-rock-wins">0</span>
+      <!-- Forfeit Modal -->
+      <div
+        id="forfeit-modal"
+        class="modal hidden fixed inset-0 bg-black/80 flex justify-center items-center z-[1000] p-4"
+      >
+        <div
+          class="bg-terminal-bg border border-terminal-red p-4 max-w-md w-full h-full max-h-[calc(100vh-2rem)] flex flex-col justify-between"
+        >
+          <div>
+            <h2 class="text-left text-base text-terminal-red-light">
+              Forfeit Game
+            </h2>
+            <div class="mt-4">
+              <p class="text-base text-terminal-red-muted">
+                Are you sure you want to forfeit?
+              </p>
+              <p class="text-terminal-gray text-xs mt-2">
+                Your opponent will win the match.
+              </p>
+            </div>
           </div>
-          <div class="move-stat">
-            <span class="move-name">Paper</span>
-            <span class="move-wins" id="solo-paper-wins">0</span>
-          </div>
-          <div class="move-stat">
-            <span class="move-name">Scissors</span>
-            <span class="move-wins" id="solo-scissors-wins">0</span>
+          <div class="flex gap-4">
+            <button
+              id="btn-forfeit-confirm"
+              class="flex-1 py-3 bg-terminal-red-bg border-2 border-terminal-red-dark text-terminal-red-light font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-red-bg-hover"
+            >
+              Forfeit
+            </button>
+            <button
+              id="btn-forfeit-cancel"
+              class="flex-1 py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       </div>
-      <button id="btn-solo-next" class="hidden">Next Round</button>
-      <button id="btn-solo-quit" class="secondary">Quit Game</button>
-    </div>
 
-    <!-- Tournament End Screen -->
-    <div id="screen-tournament-end" class="screen">
-      <h2>Tournament Complete!</h2>
-      <div id="tournament-winner"></div>
-      <div id="final-scores"></div>
-      <div id="end-buttons">
-        <button id="btn-dismiss-results">Dismiss</button>
+      <!-- Info Modal (replaces alert) -->
+      <div
+        id="info-modal"
+        class="modal hidden fixed inset-0 bg-black/80 flex justify-center items-center z-[1000]"
+      >
+        <div
+          class="bg-terminal-bg border-2 border-terminal-green p-8 max-w-md w-11/12 text-left"
+        >
+          <h3
+            id="info-modal-title"
+            class="text-terminal-cyan text-base mb-4 uppercase tracking-widest"
+          >
+            Notice
+          </h3>
+          <p
+            id="info-modal-message"
+            class="text-sm leading-relaxed mb-4 whitespace-pre-wrap"
+          ></p>
+          <div class="flex gap-4 justify-center">
+            <button
+              id="btn-info-ok"
+              class="accept-btn flex-none min-w-32 py-3 px-4 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green text-sm uppercase tracking-widest cursor-pointer hover:bg-terminal-green-darker hover:border-terminal-cyan"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Confirm Modal (replaces confirm) -->
+      <div
+        id="confirm-modal"
+        class="modal hidden fixed inset-0 bg-black/80 flex justify-center items-center z-[1000]"
+      >
+        <div
+          class="bg-terminal-bg border-2 border-terminal-green p-8 max-w-md w-11/12 text-left"
+        >
+          <h3
+            id="confirm-modal-title"
+            class="text-terminal-cyan text-base mb-4 uppercase tracking-widest"
+          >
+            Confirm
+          </h3>
+          <p
+            id="confirm-modal-message"
+            class="text-sm leading-relaxed mb-4 whitespace-pre-wrap"
+          ></p>
+          <div class="flex gap-4">
+            <button
+              id="btn-confirm-yes"
+              class="accept-btn flex-1 py-3 px-4 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green text-sm uppercase tracking-widest cursor-pointer hover:bg-terminal-green-darker hover:border-terminal-cyan"
+            >
+              Confirm
+            </button>
+            <button
+              id="btn-confirm-no"
+              class="decline-btn flex-1 py-3 px-4 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray text-sm uppercase tracking-widest cursor-pointer hover:bg-terminal-hover hover:border-terminal-red-light hover:text-terminal-red-light"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Error Modal (specialized error display) -->
+      <div
+        id="error-modal"
+        class="modal hidden fixed inset-0 bg-black/80 flex justify-center items-center z-[1000] p-4"
+      >
+        <div
+          class="bg-terminal-bg border border-terminal-red p-4 max-w-md w-full h-full max-h-[calc(100vh-2rem)] flex flex-col justify-between"
+        >
+          <div>
+            <h2 class="text-left text-base text-terminal-red-light">Error</h2>
+            <div class="mt-4">
+              <p
+                id="error-modal-message"
+                class="text-base text-terminal-red-muted whitespace-pre-wrap"
+              ></p>
+            </div>
+          </div>
+          <div class="flex gap-4">
+            <button
+              id="btn-error-ok"
+              class="flex-1 py-3 bg-terminal-red-bg border-2 border-terminal-red-dark text-terminal-red-light font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-red-bg-hover"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Reconnecting Screen -->
+      <div id="screen-reconnecting" class="screen flex-col flex-1 !border-none">
+        <h2 class="text-left text-base">Reconnecting...</h2>
+        <div class="flex-1 flex flex-col items-center justify-center">
+          <div
+            class="spinner w-10 h-10 mb-4 border-[3px] border-terminal-border border-t-terminal-green rounded-full"
+          ></div>
+          <p id="reconnect-message" class="text-terminal-green text-sm">
+            Restoring your session...
+          </p>
+        </div>
+      </div>
+
+      <!-- Name Entry Screen -->
+      <div
+        id="screen-name"
+        class="screen flex-col flex-1 !justify-start !border-none active"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <h2 class="text-left text-base">Enter Your Name</h2>
+          <div class="flex flex-col gap-4">
+            <input
+              type="text"
+              id="player-name"
+              placeholder="Your name..."
+              maxlength="20"
+              class="w-full p-2.5 bg-terminal-card border border-terminal-green text-terminal-green font-mono text-base focus:outline-none focus:border-terminal-cyan"
+            >
+            <button
+              id="btn-set-name"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Continue
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Menu Screen -->
+      <div
+        id="screen-menu"
+        class="screen flex-col flex-1 gap-4 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex items-center justify-between p-4 border border-terminal-green"
+        >
+          <span class="text-terminal-green"
+            >Welcome, <span id="display-name"></span>!</span
+          >
+          <button
+            id="btn-edit-name"
+            class="w-auto py-0.5 px-2 text-[11px] align-middle bg-transparent border border-terminal-gray-dim text-terminal-gray hover:border-terminal-green hover:text-terminal-green"
+          >
+            Edit
+          </button>
+        </div>
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <h2 class="text-left text-base">Main Menu</h2>
+          <div class="menu-options flex flex-col gap-4">
+            <button
+              id="btn-multiplayer"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Multiplayer
+            </button>
+            <button
+              id="btn-solo-game"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              vs Computer
+            </button>
+            <button
+              id="btn-view-records"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              View Records
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Lobby List Screen -->
+      <div
+        id="screen-lobby-list"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <div>
+            <h2 class="text-left text-base">Lobby</h2>
+            <div class="lobby-rooms flex-1 overflow-y-auto mt-4">
+              <div id="public-rooms-list" class="flex flex-col gap-4"></div>
+            </div>
+          </div>
+          <div class="flex flex-col gap-4">
+            <div class="lobby-actions flex gap-4">
+              <button
+                id="btn-create-room"
+                class="flex-1 py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+              >
+                New Game
+              </button>
+              <button
+                id="btn-join-private"
+                class="btn-secondary flex-1 py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+              >
+                Join Game
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Create Room Screen -->
+      <div
+        id="screen-create"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <h2 class="text-left text-base">New Game</h2>
+          <div class="flex flex-col gap-4">
+            <div class="form-group flex flex-col gap-1">
+              <label class="block text-terminal-green-dim">
+                First to:
+                <span id="first-to-value" class="text-terminal-cyan">5</span>
+              </label>
+              <input
+                type="range"
+                id="first-to"
+                value="5"
+                min="1"
+                max="11"
+                step="1"
+                class="win-condition-slider w-full"
+              >
+            </div>
+            <div class="form-group flex flex-col gap-1">
+              <label class="block text-terminal-green-dim">
+                Shot Clock (seconds, 0=disabled):
+              </label>
+              <input
+                type="number"
+                id="shot-clock"
+                value="30"
+                min="0"
+                max="120"
+                class="w-full p-2.5 bg-terminal-card border border-terminal-green text-terminal-green font-mono text-base focus:outline-none focus:border-terminal-cyan"
+              >
+            </div>
+            <div class="form-group flex flex-col gap-1">
+              <span class="block text-terminal-green-dim">Room Type:</span>
+              <label
+                for="room-private"
+                class="flex items-center justify-between cursor-pointer p-2.5 bg-terminal-card border border-terminal-green"
+              >
+                <span class="text-terminal-green">Private</span>
+                <input type="checkbox" id="room-private" class="sr-only">
+                <div class="toggle-track">
+                  <div class="toggle-knob"></div>
+                </div>
+              </label>
+            </div>
+            <div class="flex gap-4">
+              <button
+                id="btn-confirm-create"
+                class="btn-primary flex-1 py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+              >
+                Create
+              </button>
+              <button
+                id="btn-back-create"
+                class="btn-secondary flex-1 py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Join Game Screen -->
+      <div
+        id="screen-join"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <div>
+            <h2 class="text-left text-base">Join Game</h2>
+            <div class="form-fields flex flex-col gap-4 mt-4">
+              <div class="form-group flex flex-col gap-1">
+                <label class="block text-terminal-green-dim">Room Code:</label>
+                <div id="room-code-inputs" class="flex gap-2 justify-between">
+                  <input
+                    type="text"
+                    maxlength="1"
+                    class="room-code-char w-10 h-12 text-center bg-terminal-card border border-terminal-green text-terminal-green font-mono text-lg uppercase focus:outline-none focus:border-terminal-cyan"
+                    data-index="0"
+                  >
+                  <input
+                    type="text"
+                    maxlength="1"
+                    class="room-code-char w-10 h-12 text-center bg-terminal-card border border-terminal-green text-terminal-green font-mono text-lg uppercase focus:outline-none focus:border-terminal-cyan"
+                    data-index="1"
+                  >
+                  <input
+                    type="text"
+                    maxlength="1"
+                    class="room-code-char w-10 h-12 text-center bg-terminal-card border border-terminal-green text-terminal-green font-mono text-lg uppercase focus:outline-none focus:border-terminal-cyan"
+                    data-index="2"
+                  >
+                  <input
+                    type="text"
+                    maxlength="1"
+                    class="room-code-char w-10 h-12 text-center bg-terminal-card border border-terminal-green text-terminal-green font-mono text-lg uppercase focus:outline-none focus:border-terminal-cyan"
+                    data-index="3"
+                  >
+                  <input
+                    type="text"
+                    maxlength="1"
+                    class="room-code-char w-10 h-12 text-center bg-terminal-card border border-terminal-green text-terminal-green font-mono text-lg uppercase focus:outline-none focus:border-terminal-cyan"
+                    data-index="4"
+                  >
+                  <input
+                    type="text"
+                    maxlength="1"
+                    class="room-code-char w-10 h-12 text-center bg-terminal-card border border-terminal-green text-terminal-green font-mono text-lg uppercase focus:outline-none focus:border-terminal-cyan"
+                    data-index="5"
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="buttons flex flex-col gap-4">
+            <button
+              id="btn-confirm-join"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Join Game
+            </button>
+            <button
+              id="btn-back-join"
+              class="btn-secondary w-full py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Back
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Solo Game Setup Screen -->
+      <div
+        id="screen-solo-setup"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <h2 class="text-left text-base">vs Computer</h2>
+          <div class="flex flex-col gap-4">
+            <div class="form-group flex flex-col gap-1">
+              <label class="block text-terminal-green-dim">
+                First to:
+                <span id="solo-first-to-value" class="text-terminal-cyan"
+                  >5</span
+                >
+              </label>
+              <input
+                type="range"
+                id="solo-first-to"
+                value="5"
+                min="1"
+                max="11"
+                step="1"
+                class="win-condition-slider w-full"
+              >
+            </div>
+            <div class="form-group flex flex-col gap-1">
+              <label class="block text-terminal-green-dim">
+                Shot Clock (seconds, 0=disabled):
+              </label>
+              <input
+                type="number"
+                id="solo-shot-clock"
+                value="30"
+                min="0"
+                max="120"
+                class="w-full p-2.5 bg-terminal-card border border-terminal-green text-terminal-green font-mono text-base focus:outline-none focus:border-terminal-cyan"
+              >
+            </div>
+            <button
+              id="btn-start-solo"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Start Game
+            </button>
+            <button
+              id="btn-back-solo"
+              class="btn-secondary w-full py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Back
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Room Lobby Screen -->
+      <div
+        id="screen-lobby"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <div>
+            <h2 class="text-left text-base">
+              Room:
+              <span
+                id="room-code-display"
+                class="text-terminal-cyan text-base"
+              ></span>
+            </h2>
+            <div class="room-info flex flex-col gap-4 mt-4">
+              <div
+                id="waiting-for-challenger"
+                class="hidden text-left text-terminal-yellow p-4 bg-terminal-card border border-terminal-yellow pulse-text"
+              >
+                Waiting for a challenger...
+              </div>
+              <button
+                id="btn-watcher-play"
+                class="hidden w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+              >
+                Play
+              </button>
+              <div id="players-section" class="hidden">
+                <h3 class="text-sm mb-2 text-terminal-green-dim">Players:</h3>
+                <ul id="players-list" class="list-none pl-4"></ul>
+              </div>
+              <div id="watchers-section" class="hidden">
+                <h3 class="text-sm mb-2 text-terminal-green-dim">Watchers:</h3>
+                <ul id="watchers-list" class="list-none pl-4"></ul>
+              </div>
+              <div id="watcher-message" class="hidden">
+                <p>Waiting for host to allow you to play...</p>
+              </div>
+              <div
+                id="ready-status"
+                class="ready-status hidden text-left text-terminal-yellow p-4 bg-terminal-card border border-terminal-yellow"
+              ></div>
+            </div>
+          </div>
+          <div class="flex flex-col gap-4">
+            <div
+              id="room-settings"
+              class="hidden p-2.5 bg-terminal-card text-xs"
+            ></div>
+            <div id="room-settings-edit" class="hidden flex flex-col gap-4">
+              <div class="form-group flex flex-col gap-1">
+                <label class="block text-terminal-green-dim">
+                  First to:
+                  <span id="lobby-first-to-value" class="text-terminal-cyan"
+                    >5</span
+                  >
+                </label>
+                <input
+                  type="range"
+                  id="lobby-first-to"
+                  value="5"
+                  min="1"
+                  max="11"
+                  step="1"
+                  class="win-condition-slider w-full"
+                >
+              </div>
+              <div class="form-group flex flex-col gap-1">
+                <label class="block text-terminal-green-dim">
+                  Shot Clock (seconds, 0=disabled):
+                </label>
+                <input
+                  type="number"
+                  id="lobby-shot-clock"
+                  value="30"
+                  min="0"
+                  max="120"
+                  class="w-full p-2.5 bg-terminal-card border border-terminal-green text-terminal-green font-mono text-base focus:outline-none focus:border-terminal-cyan"
+                >
+              </div>
+            </div>
+            <div class="flex gap-4">
+              <button
+                id="btn-lobby-play"
+                class="hidden flex-1 py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+              >
+                Play
+              </button>
+              <button
+                id="btn-leave-room"
+                class="btn-secondary flex-1 py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+              >
+                Leave
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Game Screen (Multiplayer) -->
+      <div
+        id="screen-game"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col gap-4 border border-terminal-green p-4 min-h-0"
+        >
+          <div class="shrink-0">
+            <!-- Header with Round/Timeout and Clock -->
+            <div class="flex justify-between items-center">
+              <h2 class="text-left text-base">
+                <span id="round-label">Round</span>
+                <span id="round-number">1</span>
+              </h2>
+              <div
+                id="shot-clock-display"
+                class="shot-clock hidden text-base text-terminal-yellow"
+              >
+                <span id="shot-clock-time">30</span>s
+              </div>
+            </div>
+
+            <div class="game-content flex flex-col gap-4 mt-4">
+              <!-- Score Display -->
+              <div class="score-progress-container flex flex-col gap-3">
+                <!-- Player 1 -->
+                <div class="score-row flex flex-col gap-1">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <span id="p1-name" class="text-terminal-cyan text-sm"
+                        >Player 1</span
+                      >
+                      <div
+                        id="p1-timeout-indicator"
+                        class="timeout-indicator"
+                        title="Timeout available"
+                      >
+                        <span class="timeout-pip p1 available"></span>
+                      </div>
+                    </div>
+                    <span
+                      id="p1-score"
+                      class="text-terminal-cyan font-bold text-lg"
+                      >0</span
+                    >
+                  </div>
+                  <div id="p1-progress" class="score-segments flex gap-[2px]">
+                    <!-- Segments will be generated by JS -->
+                  </div>
+                </div>
+                <!-- Player 2 -->
+                <div class="score-row flex flex-col gap-1">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <span id="p2-name" class="text-terminal-yellow text-sm"
+                        >Player 2</span
+                      >
+                      <div
+                        id="p2-timeout-indicator"
+                        class="timeout-indicator"
+                        title="Timeout available"
+                      >
+                        <span class="timeout-pip p2 available"></span>
+                      </div>
+                    </div>
+                    <span
+                      id="p2-score"
+                      class="text-terminal-yellow font-bold text-lg"
+                      >0</span
+                    >
+                  </div>
+                  <div id="p2-progress" class="score-segments flex gap-[2px]">
+                    <!-- Segments will be generated by JS -->
+                  </div>
+                </div>
+              </div>
+
+              <div
+                id="game-status"
+                class="text-left min-h-6 text-terminal-yellow text-sm"
+              ></div>
+
+              <div id="move-buttons" class="move-buttons flex gap-4">
+                <button
+                  class="move-btn flex-1 py-5 px-2.5 text-xs bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono uppercase tracking-widest cursor-pointer hover:bg-terminal-green-hover hover:border-terminal-cyan"
+                  data-move="rock"
+                >
+                  RCK
+                </button>
+                <button
+                  class="move-btn flex-1 py-5 px-2.5 text-xs bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono uppercase tracking-widest cursor-pointer hover:bg-terminal-green-hover hover:border-terminal-cyan"
+                  data-move="paper"
+                >
+                  PPR
+                </button>
+                <button
+                  class="move-btn flex-1 py-5 px-2.5 text-xs bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono uppercase tracking-widest cursor-pointer hover:bg-terminal-green-hover hover:border-terminal-cyan"
+                  data-move="scissors"
+                >
+                  SCSSRS
+                </button>
+              </div>
+
+              <div
+                id="waiting-opponent"
+                class="waiting-msg hidden text-left text-terminal-yellow"
+              >
+                Waiting for opponent...
+              </div>
+
+              <div
+                id="round-result"
+                class="hidden text-left p-4 bg-terminal-card border border-terminal-green"
+              ></div>
+
+              <div
+                class="move-stats hidden p-4 bg-terminal-card border border-terminal-border"
+              >
+                <h3
+                  class="text-left mb-2 text-terminal-green-dim text-xs uppercase tracking-widest"
+                >
+                  Move Wins
+                </h3>
+                <div class="move-stats-grid flex justify-around gap-4">
+                  <div
+                    class="move-stat text-left flex-1 p-2.5 bg-terminal-bg border border-terminal-border"
+                  >
+                    <span
+                      class="block text-[11px] text-terminal-gray mb-1 uppercase"
+                      >Rock</span
+                    >
+                    <span
+                      class="block text-2xl font-bold text-terminal-green"
+                      id="mp-rock-wins"
+                      >0</span
+                    >
+                  </div>
+                  <div
+                    class="move-stat text-left flex-1 p-2.5 bg-terminal-bg border border-terminal-border"
+                  >
+                    <span
+                      class="block text-[11px] text-terminal-gray mb-1 uppercase"
+                      >Paper</span
+                    >
+                    <span
+                      class="block text-2xl font-bold text-terminal-green"
+                      id="mp-paper-wins"
+                      >0</span
+                    >
+                  </div>
+                  <div
+                    class="move-stat text-left flex-1 p-2.5 bg-terminal-bg border border-terminal-border"
+                  >
+                    <span
+                      class="block text-[11px] text-terminal-gray mb-1 uppercase"
+                      >Scissors</span
+                    >
+                    <span
+                      class="block text-2xl font-bold text-terminal-green"
+                      id="mp-scissors-wins"
+                      >0</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-4 min-h-0 flex-1">
+            <!-- Game Log -->
+            <div
+              id="game-log"
+              class="hidden flex-1 min-h-0 p-3 border border-terminal-border flex flex-col"
+            >
+              <h3 class="text-xs mb-2 text-terminal-green-dim shrink-0">
+                Game Log
+              </h3>
+              <div
+                id="log-content"
+                class="text-[11px] text-terminal-gray flex-1 overflow-y-auto min-h-0"
+              ></div>
+            </div>
+
+            <!-- Action Buttons: Timeout & Forfeit -->
+            <div class="action-buttons flex gap-3 shrink-0">
+              <button
+                id="btn-timeout"
+                class="timeout-btn flex-1 py-2.5 bg-terminal-card border-2 border-terminal-yellow text-terminal-yellow font-mono text-xs cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover hover:border-terminal-cyan disabled:opacity-30 disabled:cursor-not-allowed"
+              >
+                <span class="btn-label">Time Out</span>
+              </button>
+              <button
+                id="btn-forfeit"
+                class="forfeit-btn flex-1 py-2.5 bg-terminal-red-bg border-2 border-terminal-red-dark text-terminal-red-light font-mono text-xs cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-red-bg-hover hover:border-red-600"
+              >
+                <span class="btn-label">Forfeit</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Solo Game Screen -->
+      <div
+        id="screen-solo"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <div>
+            <div class="flex justify-between items-center">
+              <h2 class="text-left text-base">
+                vs Computer - Round <span id="solo-round">1</span>
+              </h2>
+              <div
+                id="solo-shot-clock-display"
+                class="shot-clock hidden text-base text-terminal-yellow"
+              >
+                <span id="solo-shot-clock-time">30</span>s
+              </div>
+            </div>
+            <div class="game-content flex flex-col gap-4 mt-4">
+              <div
+                class="scoreboard flex justify-center items-center gap-4 text-base"
+              >
+                <div class="score-player">
+                  You: <span id="solo-player-score">0</span>
+                </div>
+                <div class="text-terminal-red font-bold">vs</div>
+                <div class="score-player">
+                  Computer: <span id="solo-computer-score">0</span>
+                </div>
+              </div>
+              <div id="solo-wins-needed" class="text-left text-terminal-gray">
+                First to <span id="solo-wins-target">4</span> wins
+              </div>
+              <div
+                id="solo-status"
+                class="text-left min-h-8 text-terminal-yellow"
+              ></div>
+              <div id="solo-move-buttons" class="move-buttons flex gap-4">
+                <button
+                  class="solo-move-btn flex-1 py-5 px-2.5 text-xs bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono uppercase tracking-widest cursor-pointer hover:bg-terminal-green-hover hover:border-terminal-cyan"
+                  data-move="rock"
+                >
+                  RCK
+                </button>
+                <button
+                  class="solo-move-btn flex-1 py-5 px-2.5 text-xs bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono uppercase tracking-widest cursor-pointer hover:bg-terminal-green-hover hover:border-terminal-cyan"
+                  data-move="paper"
+                >
+                  PPR
+                </button>
+                <button
+                  class="solo-move-btn flex-1 py-5 px-2.5 text-xs bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono uppercase tracking-widest cursor-pointer hover:bg-terminal-green-hover hover:border-terminal-cyan"
+                  data-move="scissors"
+                >
+                  SCSSRS
+                </button>
+              </div>
+              <div
+                id="solo-result"
+                class="hidden text-left p-4 bg-terminal-card border border-terminal-green"
+              ></div>
+              <div
+                class="move-stats p-4 bg-terminal-card border border-terminal-border"
+              >
+                <h3
+                  class="text-left mb-2 text-terminal-green-dim text-xs uppercase tracking-widest"
+                >
+                  Move Wins
+                </h3>
+                <div class="move-stats-grid flex justify-around gap-4">
+                  <div
+                    class="move-stat text-left flex-1 p-2.5 bg-terminal-bg border border-terminal-border"
+                  >
+                    <span
+                      class="block text-[11px] text-terminal-gray mb-1 uppercase"
+                      >Rock</span
+                    >
+                    <span
+                      class="block text-2xl font-bold text-terminal-green"
+                      id="solo-rock-wins"
+                      >0</span
+                    >
+                  </div>
+                  <div
+                    class="move-stat text-left flex-1 p-2.5 bg-terminal-bg border border-terminal-border"
+                  >
+                    <span
+                      class="block text-[11px] text-terminal-gray mb-1 uppercase"
+                      >Paper</span
+                    >
+                    <span
+                      class="block text-2xl font-bold text-terminal-green"
+                      id="solo-paper-wins"
+                      >0</span
+                    >
+                  </div>
+                  <div
+                    class="move-stat text-left flex-1 p-2.5 bg-terminal-bg border border-terminal-border"
+                  >
+                    <span
+                      class="block text-[11px] text-terminal-gray mb-1 uppercase"
+                      >Scissors</span
+                    >
+                    <span
+                      class="block text-2xl font-bold text-terminal-green"
+                      id="solo-scissors-wins"
+                      >0</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="buttons flex flex-col gap-4">
+            <button
+              id="btn-solo-next"
+              class="hidden w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Next Round
+            </button>
+            <button
+              id="btn-solo-quit"
+              class="btn-secondary w-full py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Quit Game
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Match End Screen -->
+      <div
+        id="screen-match-end"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <div>
+            <h2 class="text-left text-base">Match Complete!</h2>
+            <div class="result-content flex flex-col gap-4 mt-4">
+              <div
+                id="match-winner"
+                class="text-left text-xl text-terminal-cyan"
+              ></div>
+              <div id="final-scores" class="text-left"></div>
+            </div>
+          </div>
+          <div class="buttons flex flex-col gap-4">
+            <button
+              id="btn-dismiss-results"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Solo End Screen -->
+      <div
+        id="screen-solo-end"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <div>
+            <h2 class="text-left text-base">Game Over!</h2>
+            <div class="result-content flex flex-col gap-4 mt-4">
+              <div
+                id="solo-end-result"
+                class="text-left text-xl text-terminal-cyan"
+              ></div>
+              <div id="solo-end-scores" class="text-left"></div>
+            </div>
+          </div>
+          <div class="buttons flex flex-col gap-4">
+            <button
+              id="btn-solo-play-again"
+              class="btn-primary w-full py-3 bg-terminal-green-dark border-2 border-terminal-green text-terminal-green font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-green-darker"
+            >
+              Play Again
+            </button>
+            <button
+              id="btn-solo-menu"
+              class="btn-secondary w-full py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Main Menu
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Records Screen -->
+      <div
+        id="screen-records"
+        class="screen flex-col flex-1 !justify-start !border-none"
+      >
+        <div
+          class="w-full flex-1 flex flex-col justify-between border border-terminal-green p-4"
+        >
+          <div>
+            <h2 class="text-left text-base">Victory Records</h2>
+            <div id="records-content" class="flex flex-col gap-4 mt-4">
+              <div class="record-section p-4 bg-terminal-card">
+                <h3 class="text-sm mb-2 text-terminal-green-dim">
+                  Multiplayer
+                </h3>
+                <div id="mp-records"></div>
+              </div>
+              <div class="record-section p-4 bg-terminal-card">
+                <h3 class="text-sm mb-2 text-terminal-green-dim">
+                  vs Computer
+                </h3>
+                <div id="solo-records"></div>
+              </div>
+            </div>
+          </div>
+          <div class="buttons flex flex-col gap-4">
+            <button
+              id="btn-clear-records"
+              class="btn-secondary w-full py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Clear Records
+            </button>
+            <button
+              id="btn-back-records"
+              class="btn-secondary w-full py-3 bg-terminal-card border-2 border-terminal-gray-dim text-terminal-gray font-mono text-sm cursor-pointer uppercase tracking-widest text-center hover:bg-terminal-hover"
+            >
+              Back
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- Solo End Screen -->
-    <div id="screen-solo-end" class="screen">
-      <h2>Game Over!</h2>
-      <div id="solo-end-result"></div>
-      <div id="solo-end-scores"></div>
-      <button id="btn-solo-play-again">Play Again</button>
-      <button id="btn-solo-menu" class="secondary">Main Menu</button>
-    </div>
-
-    <!-- Records Screen -->
-    <div id="screen-records" class="screen">
-      <h2>Victory Records</h2>
-      <div id="records-content">
-        <div class="record-section">
-          <h3>Multiplayer</h3>
-          <div id="mp-records"></div>
-        </div>
-        <div class="record-section">
-          <h3>Solo vs Computer</h3>
-          <div id="solo-records"></div>
-        </div>
-      </div>
-      <button id="btn-clear-records" class="secondary">Clear Records</button>
-      <button id="btn-back-records" class="secondary">Back</button>
-    </div>
-
-    <!-- Game Log -->
-    <div id="game-log">
-      <h3>Game Log</h3>
-      <div id="log-content"></div>
-    </div>
-  </div>
-
-  <script type="module" src="dist/index.js"></script>
-</body>
+    <script type="module" src="dist/index.js"></script>
+  </body>
 </html>

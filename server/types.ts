@@ -1,7 +1,7 @@
 // server/types.ts
 
-import type { ServerWebSocket } from 'bun';
-import type { RoomSettings, Move, Player } from '../shared/types';
+import type { ServerWebSocket } from "bun";
+import type { Move, RoomSettings } from "../shared/types/messages";
 
 export interface Client {
   ws: ServerWebSocket<WebSocketData>;
@@ -27,11 +27,18 @@ export interface Room {
   currentMoves: Record<string, Move>;
   currentRound: number;
   gameStarted: boolean;
-  tournamentWinner: string | null;
+  matchWinner: string | null;
   shotClockTimer: ReturnType<typeof setTimeout> | null;
   isPublic: boolean;
   readyPlayers: Set<string>;
   pendingInvitations: Map<string, number>; // targetPlayerId -> timestamp
+  // Timeout system
+  timeoutsUsed: Record<string, boolean>; // playerId -> whether timeout has been used
+  activeTimeout: {
+    playerId: string;
+    endsAt: number; // timestamp when timeout ends
+    timer: ReturnType<typeof setTimeout> | null;
+  } | null;
 }
 
 export interface WebSocketData {

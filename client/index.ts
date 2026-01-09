@@ -1,6 +1,6 @@
 // client/index.ts
 
-import type { Move } from "../shared/types";
+import type { Move } from "../shared/types/messages";
 import {
   clearRecords,
   handleServerMessage,
@@ -12,8 +12,9 @@ import {
   startSoloGame,
   toggleOnlinePanel,
 } from "./handlers";
+import { showForfeitModal } from "./modal";
 import { connect, onMessage, send } from "./socket";
-import { gameStore } from "./store";
+import { gameStore } from "./store/game-store";
 
 function getElementById<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -39,6 +40,44 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Connect to server
   connect();
+
+  // ============ Initialize Win Condition Sliders ============
+
+  // Helper to update slider display value
+  const updateSliderDisplay = (sliderId: string, displayId: string): void => {
+    const slider = getElementById<HTMLInputElement>(sliderId);
+    const display = getElementById(displayId);
+    if (slider && display) {
+      display.textContent = slider.value;
+    }
+  };
+
+  // Create Room slider
+  getElementById("first-to")?.addEventListener("input", () => {
+    updateSliderDisplay("first-to", "first-to-value");
+  });
+
+  // Solo Setup slider
+  getElementById("solo-first-to")?.addEventListener("input", () => {
+    updateSliderDisplay("solo-first-to", "solo-first-to-value");
+  });
+
+  // Lobby slider (with onChange handler to update server)
+  getElementById("lobby-first-to")?.addEventListener("input", () => {
+    updateSliderDisplay("lobby-first-to", "lobby-first-to-value");
+  });
+  getElementById("lobby-first-to")?.addEventListener("change", () => {
+    const winsNeeded = Number.parseInt(
+      getElementById<HTMLInputElement>("lobby-first-to")?.value || "5",
+      10
+    );
+    const bestOf = winsNeeded * 2 - 1;
+    const shotClock = Number.parseInt(
+      getElementById<HTMLInputElement>("lobby-shot-clock")?.value || "30",
+      10
+    );
+    send({ type: "updateRoomSettings", bestOf, shotClock });
+  });
 
   // ============ Online Users Panel ============
 
@@ -81,26 +120,21 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ============ Lobby List ============
 
-  // Back from lobby list
-  getElementById("btn-back-lobby")?.addEventListener("click", () => {
-    showScreen("menu");
-  });
-
   // Create room button (in lobby list)
   getElementById("btn-create-room")?.addEventListener("click", () => {
     showScreen("create");
   });
 
-  // Join private room
+  // Join room
   getElementById("btn-join-private")?.addEventListener("click", () => {
     showScreen("join");
   });
 
   getElementById("btn-edit-name")?.addEventListener("click", () => {
     const state = gameStore.getState();
-    const playerNameInput = getElementById<HTMLInputElement>("player-name");
-    if (playerNameInput) {
-      playerNameInput.value = state.playerName || "";
+    const nameInput = getElementById<HTMLInputElement>("player-name");
+    if (nameInput) {
+      nameInput.value = state.playerName || "";
     }
     showScreen("name");
   });
@@ -108,23 +142,24 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============ Create Room ============
 
   getElementById("btn-confirm-create")?.addEventListener("click", () => {
-    const bestOf = Number.parseInt(
-      (getElementById("best-of") as HTMLSelectElement)?.value || "7",
+    const winsNeeded = Number.parseInt(
+      getElementById<HTMLInputElement>("first-to")?.value || "5",
       10
     );
+    const bestOf = winsNeeded * 2 - 1;
     const shotClock = Number.parseInt(
-      (getElementById("shot-clock") as HTMLInputElement)?.value || "30",
+      getElementById<HTMLInputElement>("shot-clock")?.value || "30",
       10
     );
-    const visibility = (getElementById("room-visibility") as HTMLSelectElement)
-      ?.value;
-    const isPublic = visibility === "public";
+    const isPrivate =
+      getElementById<HTMLInputElement>("room-private")?.checked ?? false;
+    const isPublic = !isPrivate;
 
     send({
       type: "createRoom",
       isPublic,
       bestOf,
-      winsNeeded: Math.ceil(bestOf / 2),
+      winsNeeded,
       shotClock,
     });
   });
@@ -133,19 +168,78 @@ document.addEventListener("DOMContentLoaded", () => {
     showScreen("lobbyList")
   );
 
-  // ============ Join Room ============
+  // ============ Join Room (OTP-style input) ============
 
-  getElementById("btn-confirm-join")?.addEventListener("click", () => {
-    const roomCodeInput = getElementById<HTMLInputElement>("room-code-input");
-    const roomCode = roomCodeInput?.value.trim().toUpperCase();
-    if (roomCode) {
-      send({ type: "joinRoom", roomCode });
+  const roomCodeInputs =
+    document.querySelectorAll<HTMLInputElement>(".room-code-char");
+
+  const getRoomCode = (): string => {
+    let code = "";
+    for (const input of roomCodeInputs) {
+      code += input.value;
     }
-  });
+    return code.toUpperCase();
+  };
+
+  const clearRoomCodeInputs = (): void => {
+    for (const input of roomCodeInputs) {
+      input.value = "";
+    }
+    roomCodeInputs[0]?.focus();
+  };
+
+  const submitJoinRoom = (): void => {
+    const roomCode = getRoomCode();
+    if (roomCode.length === 6) {
+      send({ type: "joinRoom", roomCode, asPlayer: true });
+    }
+  };
+
+  for (const input of roomCodeInputs) {
+    const index = Number.parseInt(input.dataset.index || "0", 10);
+
+    input.addEventListener("input", () => {
+      const value = input.value.toUpperCase();
+      input.value = value;
+
+      if (value && index < 5) {
+        roomCodeInputs[index + 1]?.focus();
+      } else if (value && index === 5) {
+        submitJoinRoom();
+      }
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Backspace" && !input.value && index > 0) {
+        roomCodeInputs[index - 1]?.focus();
+      }
+    });
+
+    input.addEventListener("paste", (e) => {
+      e.preventDefault();
+      const pasteData =
+        e.clipboardData?.getData("text").toUpperCase().slice(0, 6) || "";
+      for (let i = 0; i < pasteData.length && i < 6; i++) {
+        roomCodeInputs[i].value = pasteData[i];
+      }
+      if (pasteData.length >= 6) {
+        submitJoinRoom();
+      } else {
+        roomCodeInputs[Math.min(pasteData.length, 5)]?.focus();
+      }
+    });
+  }
+
+  getElementById("btn-confirm-join")?.addEventListener("click", submitJoinRoom);
 
   getElementById("btn-back-join")?.addEventListener("click", () =>
     showScreen("lobbyList")
   );
+
+  // Export clear function for error handling
+  (
+    window as unknown as { clearRoomCodeInputs: () => void }
+  ).clearRoomCodeInputs = clearRoomCodeInputs;
 
   // ============ Solo Setup ============
 
@@ -156,30 +250,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ============ Lobby ============
 
-  getElementById("btn-start-game")?.addEventListener("click", () => {
-    send({ type: "startGame" });
-  });
-
   getElementById("btn-leave-room")?.addEventListener("click", () => {
     send({ type: "leaveRoom" });
   });
 
-  // Room settings change handlers (host only)
-  getElementById("lobby-best-of")?.addEventListener("change", (e) => {
-    const bestOf = Number.parseInt((e.target as HTMLSelectElement).value, 10);
-    const shotClock = Number.parseInt(
-      (getElementById("lobby-shot-clock") as HTMLInputElement)?.value || "30",
-      10
-    );
-    send({ type: "updateRoomSettings", bestOf, shotClock });
-  });
-
+  // Shot clock change handler (host only)
   getElementById("lobby-shot-clock")?.addEventListener("change", (e) => {
     const shotClock = Number.parseInt((e.target as HTMLInputElement).value, 10);
-    const bestOf = Number.parseInt(
-      (getElementById("lobby-best-of") as HTMLSelectElement)?.value || "7",
+    const winsNeeded = Number.parseInt(
+      getElementById<HTMLInputElement>("lobby-first-to")?.value || "5",
       10
     );
+    const bestOf = winsNeeded * 2 - 1;
     send({ type: "updateRoomSettings", bestOf, shotClock });
   });
 
@@ -199,9 +281,13 @@ document.addEventListener("DOMContentLoaded", () => {
   // ============ Forfeit Button ============
 
   getElementById("btn-forfeit")?.addEventListener("click", () => {
-    if (confirm("Forfeit game? Opponent will win the tournament.")) {
-      send({ type: "forfeitGame" });
-    }
+    showForfeitModal(() => send({ type: "forfeitGame" }));
+  });
+
+  // ============ Timeout Button ============
+
+  getElementById("btn-timeout")?.addEventListener("click", () => {
+    send({ type: "callTimeout" });
   });
 
   // ============ Solo Moves ============
@@ -220,16 +306,21 @@ document.addEventListener("DOMContentLoaded", () => {
   getElementById("btn-solo-next")?.addEventListener("click", nextSoloRound);
   getElementById("btn-solo-quit")?.addEventListener("click", quitSoloGame);
 
-  // ============ Tournament End ============
+  // ============ Match End ============
 
   // Dismiss results -> go back to room
   getElementById("btn-dismiss-results")?.addEventListener("click", () => {
     send({ type: "returnToLobby" });
   });
 
-  // Play again in lobby
-  getElementById("btn-lobby-play-again")?.addEventListener("click", () => {
+  // Play button in lobby (ready up system)
+  getElementById("btn-lobby-play")?.addEventListener("click", () => {
     send({ type: "readyToPlay" });
+  });
+
+  // Play button for watchers to request joining as player
+  getElementById("btn-watcher-play")?.addEventListener("click", () => {
+    send({ type: "requestToPlay" });
   });
 
   // ============ Solo End ============
