@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rock Paper Scissors - Multiplayer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>ROCK PAPER SCISSORS</h1>
+      <div class="header-status">
+        <div id="connection-status">Connecting...</div>
+        <div id="online-users-toggle" class="online-toggle">
+          <span id="online-count">0</span> online
+        </div>
+      </div>
+    </header>
+
+    <!-- Online Users Panel -->
+    <div id="online-users-panel" class="online-panel hidden">
+      <div class="online-panel-header">
+        <span>Online Players</span>
+        <button id="btn-close-online" class="close-btn">&times;</button>
+      </div>
+      <ul id="online-users-list"></ul>
+    </div>
+
+    <!-- Invitation Modal -->
+    <div id="invitation-modal" class="modal hidden">
+      <div class="modal-content">
+        <h3>Game Invitation</h3>
+        <p class="invitation-message">
+          <span id="invitation-from-name"></span> wants to play!
+        </p>
+        <p class="invitation-details" id="invitation-settings"></p>
+        <div class="modal-buttons">
+          <button id="btn-accept-invitation" class="accept-btn">Accept</button>
+          <button id="btn-decline-invitation" class="decline-btn secondary">Decline</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reconnecting Screen -->
+    <div id="screen-reconnecting" class="screen">
+      <h2>Reconnecting...</h2>
+      <div class="reconnect-status">
+        <div class="spinner"></div>
+        <p id="reconnect-message">Restoring your session...</p>
+      </div>
+    </div>
+
+    <!-- Name Entry Screen -->
+    <div id="screen-name" class="screen active">
+      <h2>Enter Your Name</h2>
+      <input type="text" id="player-name" placeholder="Your name..." maxlength="20">
+      <button id="btn-set-name">Continue</button>
+    </div>
+
+    <!-- Main Menu Screen -->
+    <div id="screen-menu" class="screen">
+      <h2>Main Menu</h2>
+      <p class="welcome-line">Welcome, <span id="display-name"></span>! <button id="btn-edit-name" class="inline-btn">Edit</button></p>
+      <div class="menu-options">
+        <button id="btn-multiplayer">Multiplayer</button>
+        <button id="btn-solo-game">Solo vs Computer</button>
+        <button id="btn-view-records">View Records</button>
+      </div>
+    </div>
+
+    <!-- Lobby List Screen -->
+    <div id="screen-lobby-list" class="screen">
+      <h2>Game Lobby</h2>
+      <div class="lobby-actions">
+        <button id="btn-create-room">Create Room</button>
+        <button id="btn-join-private" class="secondary">Join Private Room</button>
+      </div>
+      <div class="lobby-rooms">
+        <h3>Public Rooms</h3>
+        <div id="public-rooms-list"></div>
+        <div id="no-rooms-message" class="hidden">No public rooms available. Create one!</div>
+      </div>
+      <button id="btn-back-lobby" class="secondary">Back to Menu</button>
+    </div>
+
+    <!-- Create Room Screen -->
+    <div id="screen-create" class="screen">
+      <h2>Create Game Room</h2>
+      <div class="form-group">
+        <label>Tournament Type:</label>
+        <select id="best-of">
+          <option value="7">Best of 7 (First to 4)</option>
+          <option value="21">Best of 21 (First to 11)</option>
+          <option value="3">Best of 3 (First to 2)</option>
+          <option value="5">Best of 5 (First to 3)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Shot Clock (seconds, 0=disabled):</label>
+        <input type="number" id="shot-clock" value="30" min="0" max="120">
+      </div>
+      <div class="form-group">
+        <label>Room Visibility:</label>
+        <select id="room-visibility">
+          <option value="public">Public (visible in lobby)</option>
+          <option value="private">Private (join by code only)</option>
+        </select>
+      </div>
+      <button id="btn-confirm-create">Create Room</button>
+      <button id="btn-back-create" class="secondary">Back</button>
+    </div>
+
+    <!-- Join Room Screen -->
+    <div id="screen-join" class="screen">
+      <h2>Join Game Room</h2>
+      <div class="form-group">
+        <label>Room Code:</label>
+        <input type="text" id="room-code-input" placeholder="ABCD12" maxlength="6">
+      </div>
+      <button id="btn-confirm-join">Join Room</button>
+      <button id="btn-back-join" class="secondary">Back</button>
+    </div>
+
+    <!-- Solo Game Setup Screen -->
+    <div id="screen-solo-setup" class="screen">
+      <h2>Solo Game Setup</h2>
+      <div class="form-group">
+        <label>Tournament Type:</label>
+        <select id="solo-best-of">
+          <option value="7">Best of 7 (First to 4)</option>
+          <option value="21">Best of 21 (First to 11)</option>
+          <option value="3">Best of 3 (First to 2)</option>
+          <option value="5">Best of 5 (First to 3)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Shot Clock (seconds, 0=disabled):</label>
+        <input type="number" id="solo-shot-clock" value="30" min="0" max="120">
+      </div>
+      <button id="btn-start-solo">Start Game</button>
+      <button id="btn-back-solo" class="secondary">Back</button>
+    </div>
+
+    <!-- Room Lobby Screen -->
+    <div id="screen-lobby" class="screen">
+      <h2>Room: <span id="room-code-display"></span></h2>
+      <div class="room-info">
+        <div id="room-settings"></div>
+        <div id="room-settings-edit" class="hidden">
+          <div class="form-group">
+            <label>Tournament Type:</label>
+            <select id="lobby-best-of">
+              <option value="3">Best of 3</option>
+              <option value="5">Best of 5</option>
+              <option value="7" selected>Best of 7</option>
+              <option value="21">Best of 21</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Shot Clock:</label>
+            <input type="number" id="lobby-shot-clock" value="30" min="0" max="120">
+            <span class="form-hint">seconds (0 = disabled)</span>
+          </div>
+        </div>
+        <div class="players-section">
+          <h3>Players:</h3>
+          <ul id="players-list"></ul>
+        </div>
+        <div class="watchers-section">
+          <h3>Watchers:</h3>
+          <ul id="watchers-list"></ul>
+        </div>
+      </div>
+      <div id="host-controls" class="hidden">
+        <button id="btn-start-game" disabled>Start Game</button>
+      </div>
+      <div id="watcher-message" class="hidden">
+        <p>Waiting for host to allow you to play...</p>
+      </div>
+      <div id="ready-status" class="ready-status hidden"></div>
+      <button id="btn-lobby-play-again" class="hidden">Play Again</button>
+      <button id="btn-leave-room" class="secondary">Leave Room</button>
+    </div>
+
+    <!-- Game Screen (Multiplayer) -->
+    <div id="screen-game" class="screen">
+      <h2>Round <span id="round-number">1</span></h2>
+      <div id="shot-clock-display" class="hidden">
+        Time: <span id="shot-clock-time">30</span>s
+      </div>
+      <div class="scoreboard">
+        <div class="score-player">
+          <span id="p1-name">Player 1</span>: <span id="p1-score">0</span>
+        </div>
+        <div class="score-vs">vs</div>
+        <div class="score-player">
+          <span id="p2-name">Player 2</span>: <span id="p2-score">0</span>
+        </div>
+      </div>
+      <div id="wins-needed">First to <span id="wins-target">4</span> wins</div>
+      <div id="game-status"></div>
+      <div id="move-buttons" class="move-buttons">
+        <button class="move-btn" data-move="rock">ROCK</button>
+        <button class="move-btn" data-move="paper">PAPER</button>
+        <button class="move-btn" data-move="scissors">SCISSORS</button>
+      </div>
+      <div id="waiting-opponent" class="hidden">Waiting for opponent...</div>
+      <div id="round-result" class="hidden"></div>
+      <div class="move-stats">
+        <h3>Move Wins</h3>
+        <div class="move-stats-grid">
+          <div class="move-stat">
+            <span class="move-name">Rock</span>
+            <span class="move-wins" id="mp-rock-wins">0</span>
+          </div>
+          <div class="move-stat">
+            <span class="move-name">Paper</span>
+            <span class="move-wins" id="mp-paper-wins">0</span>
+          </div>
+          <div class="move-stat">
+            <span class="move-name">Scissors</span>
+            <span class="move-wins" id="mp-scissors-wins">0</span>
+          </div>
+        </div>
+      </div>
+      <button id="btn-forfeit" class="secondary forfeit-btn">Forfeit Game</button>
+    </div>
+
+    <!-- Solo Game Screen -->
+    <div id="screen-solo" class="screen">
+      <h2>Solo Game - Round <span id="solo-round">1</span></h2>
+      <div id="solo-shot-clock-display" class="hidden">
+        Time: <span id="solo-shot-clock-time">30</span>s
+      </div>
+      <div class="scoreboard">
+        <div class="score-player">
+          You: <span id="solo-player-score">0</span>
+        </div>
+        <div class="score-vs">vs</div>
+        <div class="score-player">
+          Computer: <span id="solo-computer-score">0</span>
+        </div>
+      </div>
+      <div id="solo-wins-needed">First to <span id="solo-wins-target">4</span> wins</div>
+      <div id="solo-status"></div>
+      <div id="solo-move-buttons" class="move-buttons">
+        <button class="solo-move-btn" data-move="rock">ROCK</button>
+        <button class="solo-move-btn" data-move="paper">PAPER</button>
+        <button class="solo-move-btn" data-move="scissors">SCISSORS</button>
+      </div>
+      <div id="solo-result" class="hidden"></div>
+      <div class="move-stats">
+        <h3>Move Wins</h3>
+        <div class="move-stats-grid">
+          <div class="move-stat">
+            <span class="move-name">Rock</span>
+            <span class="move-wins" id="solo-rock-wins">0</span>
+          </div>
+          <div class="move-stat">
+            <span class="move-name">Paper</span>
+            <span class="move-wins" id="solo-paper-wins">0</span>
+          </div>
+          <div class="move-stat">
+            <span class="move-name">Scissors</span>
+            <span class="move-wins" id="solo-scissors-wins">0</span>
+          </div>
+        </div>
+      </div>
+      <button id="btn-solo-next" class="hidden">Next Round</button>
+      <button id="btn-solo-quit" class="secondary">Quit Game</button>
+    </div>
+
+    <!-- Tournament End Screen -->
+    <div id="screen-tournament-end" class="screen">
+      <h2>Tournament Complete!</h2>
+      <div id="tournament-winner"></div>
+      <div id="final-scores"></div>
+      <div id="end-buttons">
+        <button id="btn-dismiss-results">Dismiss</button>
+      </div>
+    </div>
+
+    <!-- Solo End Screen -->
+    <div id="screen-solo-end" class="screen">
+      <h2>Game Over!</h2>
+      <div id="solo-end-result"></div>
+      <div id="solo-end-scores"></div>
+      <button id="btn-solo-play-again">Play Again</button>
+      <button id="btn-solo-menu" class="secondary">Main Menu</button>
+    </div>
+
+    <!-- Records Screen -->
+    <div id="screen-records" class="screen">
+      <h2>Victory Records</h2>
+      <div id="records-content">
+        <div class="record-section">
+          <h3>Multiplayer</h3>
+          <div id="mp-records"></div>
+        </div>
+        <div class="record-section">
+          <h3>Solo vs Computer</h3>
+          <div id="solo-records"></div>
+        </div>
+      </div>
+      <button id="btn-clear-records" class="secondary">Clear Records</button>
+      <button id="btn-back-records" class="secondary">Back</button>
+    </div>
+
+    <!-- Game Log -->
+    <div id="game-log">
+      <h3>Game Log</h3>
+      <div id="log-content"></div>
+    </div>
+  </div>
+
+  <script type="module" src="dist/index.js"></script>
+</body>
+</html>
