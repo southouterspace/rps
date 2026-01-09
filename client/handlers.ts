@@ -1153,21 +1153,7 @@ export function handleServerMessage(message: ServerMessage): void {
 
       const state = gameStore.getState();
       const isWinner = message.winnerId === state.playerId;
-
-      const tournamentWinner = getElementById('tournament-winner');
-      if (tournamentWinner) {
-        tournamentWinner.textContent = isWinner
-          ? `YOU WIN! ${message.forfeiterName} forfeited.`
-          : `${message.winnerName} WINS! You forfeited.`;
-      }
-
-      const finalScoresDiv = getElementById('final-scores');
-      if (finalScoresDiv) {
-        clearElement(finalScoresDiv);
-        const scoreText = document.createElement('div');
-        scoreText.textContent = 'Game ended by forfeit';
-        finalScoresDiv.appendChild(scoreText);
-      }
+      const isForfeiter = message.forfeiterId === state.playerId;
 
       // Save record
       saveMultiplayerRecord({
@@ -1177,8 +1163,31 @@ export function handleServerMessage(message: ServerMessage): void {
         opponentScore: Object.entries(message.scores).find(([id]) => id !== state.playerId)?.[1] || 0,
       });
 
-      showScreen('tournamentEnd');
-      log(isWinner ? 'Opponent forfeited - you win!' : 'You forfeited.', isWinner ? 'win' : 'lose');
+      if (isForfeiter) {
+        // Forfeiter leaves room and goes back to multiplayer lobby
+        log('You forfeited.', 'lose');
+        send({ type: 'leaveRoom' });
+        gameStore.getState().leaveRoom();
+        showScreen('lobbyList');
+        send({ type: 'getPublicRooms' });
+      } else {
+        // Winner sees tournament end screen
+        const tournamentWinner = getElementById('tournament-winner');
+        if (tournamentWinner) {
+          tournamentWinner.textContent = `YOU WIN! ${message.forfeiterName} forfeited.`;
+        }
+
+        const finalScoresDiv = getElementById('final-scores');
+        if (finalScoresDiv) {
+          clearElement(finalScoresDiv);
+          const scoreText = document.createElement('div');
+          scoreText.textContent = 'Game ended by forfeit';
+          finalScoresDiv.appendChild(scoreText);
+        }
+
+        showScreen('tournamentEnd');
+        log('Opponent forfeited - you win!', 'win');
+      }
       break;
     }
 

@@ -577,8 +577,17 @@ function handleMessage(
         return;
       }
 
-      // Join as watcher initially (whether game in progress or not)
-      joinRoom.watchers.push(playerId);
+      // For public rooms with available player slots, allow direct join as player
+      const canJoinAsPlayer = message.asPlayer &&
+        joinRoom.isPublic &&
+        joinRoom.players.length < 2 &&
+        !joinRoom.gameStarted;
+
+      if (canJoinAsPlayer) {
+        joinRoom.players.push(playerId);
+      } else {
+        joinRoom.watchers.push(playerId);
+      }
 
       client.roomCode = message.roomCode;
 
@@ -597,14 +606,14 @@ function handleMessage(
             type: 'playerJoined',
             playerId,
             name: client.name || '',
-            asWatcher: true,
+            asWatcher: !canJoinAsPlayer,
             ...roomState,
           },
           ws
         );
       }
 
-      // Update public room list since watcher count changed
+      // Update public room list since player/watcher count changed
       if (joinRoom.isPublic) {
         broadcastRoomListUpdate();
       }
@@ -975,6 +984,16 @@ function handleMessage(
         acceptSession.roomCode = message.roomCode;
       }
 
+      // Auto-start game if we now have 2 players
+      if (room.players.length === 2) {
+        room.gameStarted = true;
+        room.currentRound = 1;
+        room.scores = {};
+        room.players.forEach((p) => (room.scores[p] = 0));
+        room.currentMoves = {};
+        room.tournamentWinner = null;
+      }
+
       const roomState = getRoomState(message.roomCode);
       if (roomState) {
         // Notify the invitee that they joined
@@ -991,6 +1010,12 @@ function handleMessage(
           },
           ws
         );
+
+        // If game auto-started, broadcast game started
+        if (room.gameStarted) {
+          broadcastToRoom(message.roomCode, { type: 'gameStarted', ...roomState });
+          startShotClock(message.roomCode);
+        }
       }
 
       // Update online users and room list
